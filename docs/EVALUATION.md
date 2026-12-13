@@ -23,7 +23,14 @@ All fixtures are 640×360, 24 fps, 48–96 frames, rendered procedurally with a 
 | F09 `two_figures` | Two figures cross paths | selection of one, not both; negative clicks |
 | F10 `proportions` | F01 with control points exported per frame | Phase 2 warp and tracking |
 
-Fixtures are deterministic given a seed. Regenerating all ten takes under a minute on CPU.
+Fixtures are deterministic given a seed. Regenerating all ten takes under a minute on CPU (measured: 18.5 s with 4 processes, 41 s serial; ~520 MB on disk).
+
+Ground-truth conventions (full detail in `thunkin/fixtures/README.md`):
+- Layout per fixture: `<out>/F01_walk_static/{clip.mp4, project/, gt/}`. `project/` is a valid project directory with lossless `source/frames`, pre-registered shots (camera `unknown`) and default `prompts.json`; `gt/` holds `masks/{character,shadow,occluders/<id>}`, `background/`, `anchor.json`, `control_points.json`, `shots.json`, `meta.json`, all by global frame index.
+- **Character masks are visible masks**, not amodal: during full occlusion (F03) the GT mask is zero and `mask_iou` skips those frames (empty GT). Occluders (F03 pillar, F09 second figure) remain in `gt/background`; the plate hole is character ∪ shadow only.
+- `anchor.json` entries carry `x, y, grounded, contact_visible, lift_px`. `ground_contact_error` is evaluated only where `grounded` is true.
+- Control-point confidence is 1.0 only inside the visible mask; `track_error` is evaluated only where GT confidence is 1.0.
+- Shot-detection tests must build a project from `clip.mp4` with `thunkin init`, not use the pre-registered fixture project.
 
 ## 3. Metrics
 
