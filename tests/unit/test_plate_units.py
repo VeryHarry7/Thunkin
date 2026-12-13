@@ -6,7 +6,7 @@ from plate_helpers import DictFrameSource, synthetic_clip
 
 from thunkin import plate
 from thunkin.errors import ContractError, UserInputError
-from thunkin.plate._metrics import plate_psnr, plate_temporal_flicker
+from thunkin.eval.metrics import plate_psnr
 from thunkin.plate.camera import CameraAnalysis, analyse_camera
 from thunkin.plate.holes import build_holes, dilate
 from thunkin.plate.mosaic import build_mosaic, masked_median, snap_offsets
@@ -98,31 +98,6 @@ def test_camera_analysis(kind, speed, camera, tol):
     assert CameraAnalysis.from_json(doc).camera == camera
 
 
-# ---- metrics -----------------------------------------------------------------------------------
-
-
-def test_plate_psnr_formula():
-    gt = {0: np.zeros((4, 4, 3), np.uint8), 1: np.zeros((4, 4, 3), np.uint8)}
-    p = {0: gt[0].copy(), 1: gt[1].copy()}
-    hole = {0: np.zeros((4, 4), np.uint8), 1: np.zeros((4, 4), np.uint8)}
-    hole[0][0, 0] = 255
-    hole[1][0, 0] = 255
-    assert plate_psnr(p, gt, hole) == math.inf
-    p[0][0, 0] = 10  # error 10 on 3 of 6 channel samples -> MSE 50
-    p[0][3, 3] = 99  # outside the hole: ignored
-    assert plate_psnr(p, gt, hole) == pytest.approx(10 * math.log10(255**2 / 50))
-    assert math.isnan(plate_psnr(p, gt, {0: hole[0] * 0, 1: hole[1] * 0}))
-
-
-def test_plate_temporal_flicker_formula():
-    gt = {i: np.full((2, 2, 3), 7, np.uint8) for i in range(3)}
-    hole = {i: np.full((2, 2), 255, np.uint8) for i in range(3)}
-    assert plate_temporal_flicker(gt, gt, hole) == 0.0
-    p = {0: gt[0], 1: gt[1] + 4, 2: gt[2]}  # |diff| 4 on both pairs
-    assert plate_temporal_flicker(p, gt, hole) == pytest.approx(4.0)
-    assert plate_temporal_flicker(gt, p, hole) == pytest.approx(-4.0)
-
-
 # ---- backends on synthetic clips ---------------------------------------------------------------
 
 
@@ -149,8 +124,8 @@ def test_subpixel_alignment_beats_integer_alignment():
     )
     integer = plate.get("aligned_median", camera=rounded).build(fs, holes)
     p_sub, p_int = plate_psnr(sub, c.gt, holes), plate_psnr(integer, c.gt, holes)
-    assert p_sub >= 45.0  # measured 51.0 dB
-    assert p_sub > p_int + 5.0  # measured 40.1 dB with integer offsets
+    assert p_sub >= 45.0  # measured 51.73 dB (canonical per-frame-mean PSNR)
+    assert p_sub > p_int + 5.0  # measured 43.97 dB with integer offsets
 
 
 def test_composite_uses_fallback_for_other_camera():

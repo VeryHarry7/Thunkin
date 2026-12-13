@@ -1,7 +1,7 @@
 """Plate stage on the WP-01 fixtures, with GT masks standing in for segmentation (WP-03).
 
-Targets are EVALUATION.md section 4; metrics are the local ones in thunkin/plate/_metrics.py
-until WP-12 provides thunkin.eval.metrics.
+Targets (EVALUATION.md section 4) are checked through the WP-12 harness, which reads the hole the
+stage recorded in `characters/<char>/cache/holes/`.
 """
 
 import json
@@ -12,32 +12,25 @@ from plate_helpers import project_with_gt_masks
 from typer.testing import CliRunner
 
 from thunkin.cli import app
-from thunkin.fixtures.export import read_gt_background, read_gt_json
+from thunkin.eval import assert_targets, evaluate
+from thunkin.fixtures.export import read_gt_json
 from thunkin.io.project import Project
-from thunkin.plate._metrics import plate_psnr, plate_temporal_flicker
 from thunkin.plate.camera import analyse_camera
 from thunkin.plate.holes import build_holes
 from thunkin.plate.run import build_plate, read_camera, read_holes
 
-# fixture, min PSNR (dB), max flicker (None: no target)
-TARGETS = [("F01", 32.0, 1.0), ("F04", 32.0, None), ("F02", 28.0, 1.0)]
 
-
-@pytest.mark.parametrize(("fid", "min_psnr", "max_flicker"), TARGETS)
-def test_plate_targets_default_backend(fixture_set, tmp_path, fid, min_psnr, max_flicker):
+@pytest.mark.parametrize("fid", ["F01", "F04", "F02"])
+def test_plate_targets_default_backend(fixture_set, tmp_path, fid):
     proj = project_with_gt_masks(fixture_set, fid, tmp_path / "proj")
     res = build_plate(proj, "s001", "c1")
-    span = proj.shot("s001")
-    plates = proj.read_frames(proj.plate_dir("s001", "c1"), span)
-    holes = read_holes(proj, "s001", "c1")
-    gt_all = read_gt_background(fixture_set.gt_dir(fid))
-    gt = {i: gt_all[i] for i in plates}
-    psnr = plate_psnr(plates, gt, holes)
-    flicker = plate_temporal_flicker(plates, gt, holes)
-    sys.stdout.write(f"{fid}: plate_psnr={psnr:.2f} dB flicker={flicker:.4f} stats={res.stats}\n")
-    assert psnr >= min_psnr
-    if max_flicker is not None:
-        assert flicker <= max_flicker
+    report = evaluate(proj.root, fixture_set.gt_dir(fid), stages=["plate"])
+    rows = report.rows("plate")
+    for r in rows:
+        sys.stdout.write(f"{fid}: {r.metric}={r.value} {r.status} {r.target_text} [{r.detail}]\n")
+    assert rows and all("FALLBACK" not in r.detail for r in rows)
+    assert all("recorded by plate stage" in r.detail for r in rows if r.value is not None)
+    assert_targets(report, "plate")
     # camera written into shot.json matches the fixture's true camera
     true_cam = read_gt_json(fixture_set.gt_dir(fid), "shots")["shots"][0]["camera"]
     assert proj.shot_info("s001")["camera"] == true_cam == res.camera.camera
@@ -45,6 +38,8 @@ def test_plate_targets_default_backend(fixture_set, tmp_path, fid, min_psnr, max
     doc = json.loads((proj.logs_dir / "plate.json").read_text())
     assert doc["stage"] == "plate" and doc["backend"] == "median+telea"
     assert doc["camera"] == true_cam and "total_s" in doc["timings_s"]
+    assert (proj.char_dir("s001", "c1") / "cache" / "holes").is_dir()
+    assert (proj.char_dir("s001", "c1") / "cache" / "camera.json").is_file()
     if fid == "F02":  # pans exactly 5 px/frame (integer crop of a wide plate)
         cam = read_camera(proj, "s001", "c1")
         assert max(abs(dx - 5 * t) + abs(dy) for t, (dx, dy) in cam.offsets.items()) < 0.05

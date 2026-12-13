@@ -22,9 +22,10 @@ thunkin plate preview <project> --shot s001 --char c1 --out plate.mp4 [--compare
    `other` (anything else). Written to `shot.json` (`camera`) via `Project.write_doc`.
 4. Runs the backend, checks the contract (every frame, uint8 HxWx3, bit-identical outside the
    hole; violation raises `ContractError`), writes `plate/%06d.png` via `Project.write_frames`.
-5. Cache (not a contract): `cache/plate/<shot>/<char>/hole/%06d.png` (the dilated hole, for the
-   eval harness; `run.read_holes`) and `cache/plate/<shot>/<char>/camera.json` (offsets,
-   residuals, keyframes; `run.read_camera`). Log: `logs/plate.json` (`StageLog`), including
+5. Cache (ARCHITECTURE section 2): `shots/<shot>/characters/<char>/cache/holes/%06d.png` (the
+   dilated hole as 0/255 masks; the eval harness reads it, `run.read_holes`) and
+   `shots/<shot>/characters/<char>/cache/camera.json` (offsets, residuals, keyframes;
+   `run.read_camera`). Log: `logs/plate.json` (`StageLog`), including
    `stats.reconstructed_px` / `stats.inpainted_px` and any warnings.
 
 Offsets convention: `frame_t(x, y) == mosaic(x + dx_t, y + dy_t)`, first frame `(0, 0)`; a
@@ -50,31 +51,40 @@ valid count), it never averages them in.
 
 ## Measured results
 
-Machine: 4 cores, 15 GB RAM, no GPU, Python 3.13, OpenCV 5.1.0; shared with other jobs (load
-average 4-7 during runs), so times are upper bounds. GT masks stand in for segmentation,
-`margin_px` 6. PSNR and flicker are inside the dilated hole (`_metrics.py`, formulas in the
-docstrings); `inf` means the plate equals the ground-truth background exactly in every hole
-pixel. "inpainted %" is the share of hole pixels no frame revealed. Produced by
-`python scripts/plate_eval.py --fixtures <fx>`; times are `build` only (in memory, no PNG I/O).
+Machine: 4 cores, 15 GB RAM, no GPU, Python 3.13, OpenCV 5.1.0. Other jobs shared the machine
+(load average 4 to 9), so times are upper bounds. GT masks stand in for segmentation, and
+`margin_px` is 6. Produced by `python scripts/plate_eval.py --fixtures <fx>`; times are the build
+only (in memory, no PNG I/O).
+
+Each cell reads `PSNR / pooled PSNR / flicker`:
+- `PSNR` and `flicker` are the canonical `thunkin.eval.metrics` values (WP-12). PSNR is the mean
+  of per-frame PSNRs inside the dilated hole, capped at 100 dB when the plate is exact. Flicker is
+  measured over pixels inside the hole in both consecutive frames, minus the GT's own change.
+- `pooled PSNR` pools the MSE over all hole pixels of all frames before taking the log (`inf`
+  when exact). It is shown because it does not let a few exact frames hide errors in others.
 
 | Fixture | Shot | Camera | `median+telea` | `median` | `aligned_median` | `telea` |
 |---|---|---|---|---|---|---|
-| F01 walk_static | s001 | static | **inf** / 0.000 | inf / 0.000 | inf / 0.000 | 28.76 / 3.793 |
-| F02 walk_pan | s001 | pan | **inf** / 0.000 | 26.88 / -3.556 | inf / 0.000 | 28.86 / -1.065 |
-| F03 occluded | s001 | static | inf / 0.000 | inf / 0.000 | inf / 0.000 | 21.75 / 6.201 |
-| F04 shadow | s001 | static | **inf** / 0.019 | inf / 0.019 | inf / 0.019 | 26.12 / 4.545 |
-| F05 jump | s001 | static | inf / 0.000 | inf / 0.000 | inf / 0.000 | 24.18 / 5.201 |
-| F06 thin_limbs | s001 | static | inf / 0.000 | inf / 0.000 | inf / 0.000 | 21.58 / 11.001 |
-| F07 cut_off | s001 | static | inf / 0.000 | inf / 0.000 | inf / 0.000 | 30.29 / 3.297 |
-| F08 two_shots | s001 | static | inf / 0.000 | inf / 0.000 | inf / 0.000 | 27.52 / 4.123 |
-| F08 two_shots | s002 | pan | inf / 0.000 | 27.48 / -3.559 | inf / 0.000 | 28.93 / -1.051 |
-| F09 two_figures | s001 | static | 29.26 / -0.834 | 29.26 / -0.834 | 29.24 / -0.658 | 24.09 / 4.208 |
+| F01 walk_static | s001 | static | **100 / inf / 0.000** | 100 / inf / 0.000 | 100 / inf / 0.000 | 28.97 / 28.76 / 3.385 |
+| F02 walk_pan | s001 | pan | **100 / inf / 0.000** | 27.21 / 26.88 / -4.781 | 100 / inf / 0.000 | 28.92 / 28.86 / -1.380 |
+| F03 occluded | s001 | static | 100 / inf / 0.000 | 100 / inf / 0.000 | 100 / inf / 0.000 | 22.72 / 21.75 / 5.179 |
+| F04 shadow | s001 | static | **100 / inf / 0.000** | 100 / inf / 0.000 | 100 / inf / 0.000 | 26.28 / 26.12 / 4.092 |
+| F05 jump | s001 | static | 100 / inf / 0.000 | 100 / inf / 0.000 | 100 / inf / 0.000 | 25.60 / 24.18 / 4.921 |
+| F06 thin_limbs | s001 | static | 100 / inf / 0.000 | 100 / inf / 0.000 | 100 / inf / 0.000 | 21.68 / 21.58 / 10.557 |
+| F07 cut_off | s001 | static | 100 / inf / 0.000 | 100 / inf / 0.000 | 100 / inf / 0.000 | 30.37 / 30.29 / 2.875 |
+| F08 two_shots | s001 | static | 100 / inf / 0.000 | 100 / inf / 0.000 | 100 / inf / 0.000 | 27.64 / 27.52 / 3.661 |
+| F08 two_shots | s002 | pan | 100 / inf / 0.000 | 27.60 / 27.48 / -4.680 | 100 / inf / 0.000 | 29.05 / 28.93 / -1.348 |
+| F09 two_figures | s001 | static | 90.17 / 29.26 / -1.392 | 90.17 / 29.26 / -1.392 | 59.60 / 29.24 / -1.214 | 26.17 / 24.09 / 3.998 |
 
-Cells are `PSNR dB / flicker`. Targets (EVALUATION section 4): PSNR >= 32 dB on F01/F04, >= 28 dB
-on F02, flicker <= 1.0 on F01/F02, all met by the default. Build time with the default backend:
-0.3-0.6 s per 48-72 frame 640x360 shot; `telea` 0.7-1.3 s. Through the CLI on F02 (72 frames)
-`logs/plate.json` recorded: read 0.55 s, camera 1.04 s, build 0.60 s, check 0.39 s, write 4.54 s
-(PNG encoding in `Project.write_frames`), total 7.15 s.
+Targets (EVALUATION section 4) are PSNR >= 32 dB on F01/F04, >= 28 dB on F02, and flicker <= 1.0
+on F01/F02. The default meets all of them through the harness: `tests/integration/test_plate.py`
+runs `evaluate(..., stages=["plate"])` and `assert_targets`, and every row says
+"hole: recorded by plate stage".
+
+Build time with the default backend is 0.3 to 0.6 s per 48 to 72 frame 640x360 shot; `telea` takes
+0.7 to 1.3 s. Through the CLI on F02 (72 frames), `logs/plate.json` recorded read 0.55 s, camera
+1.04 s, build 0.60 s, check 0.39 s, write 4.54 s (PNG encoding in `Project.write_frames`), total
+7.15 s.
 
 Why so many `inf`: the fixtures' backgrounds are static paintings with pixel-exact ground truth
 and the figure walks across the frame, so every hole pixel is uncovered in some frame and the
@@ -83,14 +93,17 @@ the true 5 px/frame (`camera.json`), so the integer path is exact. Disabling the
 (`snap_px=0`) still gave `inf` on F02 because OpenCV's warp quantises positions to 1/32 px.
 
 Notes on the rows:
-- `median` on a pan is wrong by design (it assumes a static camera): 26.9 dB. The default picks
+- `median` on a pan is wrong by design (it assumes a static camera): 27.21 dB. The default picks
   `aligned_median` there.
-- F04 flicker 0.019: the hole uses the shadow's 50 percent contour; the soft penumbra beyond the
-  6 px margin stays in the source pixels (on average 244.5 px per frame differ from GT outside the
-  hole, max difference 2 grey levels; at margin 8 none do). Invisible, but it is still there.
-- F09 (29.26 dB): the nearer second figure (occluder `o1`) is part of the GT background, and where
-  it crosses c1's hole the median removes it (it moves) while the GT keeps it. Those pixels are
-  1.2 % of the hole; excluding them the PSNR is 45.98 dB. The compositor re-layers occluders
+- F04: the hole uses the shadow's 50 percent contour, so the soft penumbra beyond the 6 px margin
+  stays in the source pixels: on average 244.5 px per frame differ from GT outside the hole, by
+  at most 2 grey levels, and at margin 8 none do. This is invisible, but it is still there. A
+  flicker measured over the union of consecutive holes (the earlier local definition) saw it as
+  0.019; the canonical definition, over pixels in both holes, gives 0.000.
+- F09 (90.17 dB canonical, 29.26 dB pooled): the nearer second figure (occluder `o1`) is part of
+  the GT background, and where it crosses c1's hole the median removes it (it moves) while the GT keeps it. Those pixels are
+  1.2 % of the hole; excluding them the pooled PSNR is 45.98 dB. The per-frame mean barely sees
+  this because most frames are exact (100 dB cap). The compositor re-layers occluders
   from the source on top (ARCHITECTURE section 7), so this does not reach the output.
 
 Sub-pixel pans (synthetic clips from `tests/plate_helpers.py`, 320x180, 24 frames, bicubically
@@ -98,17 +111,18 @@ resampled wide plate; F02 itself is integer):
 
 | Camera speed | Offset error (max) | `median+telea` (sub-pixel) | `aligned_median`, offsets rounded to integers |
 |---|---|---|---|
-| 2.5 px/frame | 0.0034 px | 51.03 dB / -0.031 | 40.06 dB / -0.034 |
-| 2.3 px/frame | 0.0495 px | 47.02 dB / -0.035 | 40.49 dB / -0.043 |
-| -1.7 px/frame | 0.0751 px | 46.24 dB / -0.185 | 40.79 dB / -0.173 |
+| 2.5 px/frame | 0.0034 px | 51.73 / 51.03 dB / -0.033 | 43.97 / 40.06 dB / -0.064 |
+| 2.3 px/frame | 0.0495 px | 47.60 / 47.02 dB / -0.049 | 43.54 / 40.49 dB / -0.078 |
+| -1.7 px/frame | 0.0751 px | 47.02 / 46.24 dB / -0.225 | 43.80 / 40.79 dB / -0.213 |
 
-So integer alignment plateaus around 40 dB here (not 28 dB as the brief guessed; this texture is
-gentler than real line art), and sub-pixel alignment adds 6-11 dB. `tests/unit` asserts >= 45 dB
-and a >= 5 dB gain at 2.5 px/frame.
+Cells read canonical PSNR / pooled PSNR / flicker. Integer alignment plateaus around 44 dB
+canonical (40 dB pooled), not the 28 dB the brief guessed; this texture is gentler than real line
+art. Sub-pixel alignment adds 4 to 8 dB canonical (6 to 11 dB pooled). `tests/unit` asserts at
+least 45 dB and at least a 5 dB gain at 2.5 px/frame (canonical).
 
-Synthetic 1 %/frame zoom: classified `other`; the default falls back to per-frame Telea
-(24.47 dB / 4.620), while a plain median would have scored better (28.65 dB / -0.249) on this
-small zoom. See limitations.
+Synthetic 1 %/frame zoom: classified `other`. The default falls back to per-frame Telea
+(25.76 / 24.47 dB / 4.956), while a plain median would have scored better (30.39 / 28.65 dB /
+-1.709) on this small zoom. See limitations.
 
 ## When the background is never revealed
 
@@ -120,7 +134,7 @@ It does not continue lines or invent structure, so a fence, a horizon line or a 
 behind the character becomes a soft, figure-shaped smudge. Measured on F01 cut to its first N
 frames (the figure moves about 4.6 px/frame):
 
-| Frames | Never-revealed share of hole | PSNR whole hole | PSNR never-revealed pixels only |
+| Frames | Never-revealed share of hole | PSNR whole hole (pooled) | PSNR never-revealed pixels only (pooled) |
 |---|---|---|---|
 | all 72 | 0.0 % | inf | n/a |
 | 8 | 15.2 % | 38.53 dB | 30.35 dB |
@@ -171,6 +185,6 @@ the weights are absent. No numbers exist for it, because it was not run.
 - Memory: all frames of the shot are held in memory (T x H x W x 3 bytes; a 240-frame 720p shot is
   about 660 MB) and the median works in stripes of about 64 MB.
 - PSNR inside the hole cannot see a ghost outline left outside the hole. With `margin_px` 0 on F01,
-  PSNR stays `inf` but flicker rises to 1.347, because 223 anti-aliased outline pixels per frame
+  pooled PSNR stays `inf` but the union-of-holes flicker rose to 1.347, because 223 anti-aliased outline pixels per frame
   stay in the plate. Margin >= 1 removes them on F01 and F06. Check the contact sheets, not only
   the PSNR.

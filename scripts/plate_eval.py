@@ -3,7 +3,8 @@
     python scripts/plate_eval.py --fixtures fx/ [--only F01,F02] [--backends median+telea,telea]
 
 `fx/` is the output of `thunkin fixtures generate`. Runs in memory (no project writes) and prints
-a Markdown table: PSNR and flicker inside the dilated hole (thunkin/plate/_metrics.py), the share
+a Markdown table: canonical PSNR (mean of per-frame PSNRs, capped at 100 dB) and flicker from
+thunkin.eval.metrics, a pooled-MSE PSNR for comparison (inf when exact), the share
 of hole pixels that had to be inpainted (never revealed), and build time. Extra rows:
 - `short`: the first N frames of F01 only, so the figure barely moves (never-revealed case);
 - `synthetic pan` clips with fractional camera speeds (sub-pixel alignment), from
@@ -15,17 +16,29 @@ import sys
 import time
 from pathlib import Path
 
+import numpy as np
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 
 from plate_helpers import DictFrameSource, synthetic_clip  # noqa: E402
 
 from thunkin import plate  # noqa: E402
+from thunkin.eval.metrics import plate_psnr, plate_temporal_flicker  # noqa: E402
 from thunkin.fixtures.export import read_gt_background, read_gt_masks  # noqa: E402
 from thunkin.io.project import Project  # noqa: E402
-from thunkin.plate._metrics import plate_psnr, plate_temporal_flicker  # noqa: E402
 from thunkin.plate.camera import CameraAnalysis, analyse_camera  # noqa: E402
 from thunkin.plate.holes import build_holes  # noqa: E402
+
+
+def pooled_psnr(plates: dict, gt: dict, holes: dict) -> float:
+    """PSNR of the MSE pooled over all hole pixels of all frames (inf when exact)."""
+    se, n = 0.0, 0
+    for t, h in holes.items():
+        m = h > 0
+        d = plates[t][m].astype(np.float64) - gt[t][m].astype(np.float64)
+        se, n = se + float((d * d).sum()), n + d.size
+    return float("inf") if se == 0 else float(10 * np.log10(255.0**2 * n / se))
 
 
 def _out(line: str, **_: object) -> None:
@@ -53,6 +66,7 @@ def _row(
     inp = b.stats.get("inpainted_px", 0)
     return (
         f"| {name} | {shot} | {cam.camera} | {backend} | {plate_psnr(out, gt, holes):.2f} | "
+        f"{pooled_psnr(out, gt, holes):.2f} | "
         f"{plate_temporal_flicker(out, gt, holes):.3f} | {100 * inp / max(hole, 1):.1f} | "
         f"{dt:.2f} |"
     )
@@ -67,8 +81,11 @@ def main() -> None:
     ap.add_argument("--short", type=int, default=8, help="frames in the barely-moving F01 clip")
     args = ap.parse_args()
     backends = args.backends.split(",")
-    _out("| fixture | shot | camera | backend | PSNR dB | flicker | inpainted % | time s |")
-    _out("|---|---|---|---|---|---|---|---|")
+    _out(
+        "| fixture | shot | camera | backend | PSNR dB | pooled PSNR dB | flicker | inpainted % "
+        "| time s |"
+    )
+    _out("|---|---|---|---|---|---|---|---|---|")
     for fid in args.only.split(","):
         d = next(args.fixtures.glob(f"{fid}_*"))
         proj = Project.open(d / "project")

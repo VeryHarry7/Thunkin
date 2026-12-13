@@ -3,8 +3,9 @@
 Outputs (all paths via `Project`, except the non-contract cache):
 - `shots/<shot>/characters/<char>/plate/%06d.png` — every frame of the shot (contract).
 - `shots/<shot>/shot.json` — `camera` set to `static` / `pan` / `other`.
-- `cache/plate/<shot>/<char>/hole/%06d.png` — the dilated hole the plate filled (for the eval
-  harness), and `cache/plate/<shot>/<char>/camera.json` — per-frame offsets and residuals.
+- `shots/<shot>/characters/<char>/cache/holes/%06d.png` — the dilated hole the plate filled, 0/255
+  (ARCHITECTURE section 2; read by the eval harness), and
+  `shots/<shot>/characters/<char>/cache/camera.json` — per-frame offsets and residuals.
 - `logs/plate.json` — via `StageLog`.
 """
 
@@ -36,12 +37,13 @@ DEFAULT_BACKEND = "median+telea"
 
 
 def plate_cache_dir(project: Project, shot_id: str, char_id: str) -> Path:
-    """Non-contract cache for the plate stage (nothing under `cache/` is a contract)."""
-    return project.root / "cache" / "plate" / shot_id / char_id
+    """The character's cache directory (ARCHITECTURE section 2: not a contract, except that the
+    eval harness reads `holes/` from it)."""
+    return project.char_dir(shot_id, char_id) / "cache"
 
 
 def hole_cache_dir(project: Project, shot_id: str, char_id: str) -> Path:
-    return plate_cache_dir(project, shot_id, char_id) / "hole"
+    return plate_cache_dir(project, shot_id, char_id) / "holes"
 
 
 def read_holes(project: Project, shot_id: str, char_id: str) -> dict[int, Mask]:
@@ -125,7 +127,7 @@ def build_plate(
     with stage.timer("write_s"):
         project.write_frames(project.plate_dir(shot_id, char_id), span, plates)
         cache = plate_cache_dir(project, shot_id, char_id)
-        with atomic_dir(cache / "hole") as tmp:
+        with atomic_dir(hole_cache_dir(project, shot_id, char_id)) as tmp:
             for i, m in holes.items():
                 cv2.imwrite(str(tmp / frame_name(i)), m)
         atomic_write_json(cache / "camera.json", cam.to_json())
@@ -164,7 +166,7 @@ def preview(
         project.read_frames(plate_dir, span)  # fails fast with a clear message if incomplete
         ffmpeg.encode(plate_dir, out, project.fps, start_number=span.start_frame)
         return out
-    tmp = plate_cache_dir(project, shot_id, char_id) / "preview_tmp"
+    tmp = plate_cache_dir(project, shot_id, char_id) / ".plate_preview_tmp"
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
     try:
