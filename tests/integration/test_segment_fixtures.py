@@ -8,11 +8,16 @@ colorkey be exempt there, so its targets are checked strictly but expected to fa
 
 import shutil
 
+import numpy as np
 import pytest
 
 from thunkin.eval import assert_targets, evaluate
+from thunkin.eval.metrics import mask_iou
+from thunkin.fixtures.export import deepest_point, read_gt_masks
 from thunkin.io.project import Project
+from thunkin.segment.prompts import add_click, load_prompts
 from thunkin.segment.stage import run_segment
+from thunkin.types import PointPrompt
 
 MAIN = ["F01", "F02", "F03", "F04", "F05", "F09"]
 
@@ -40,3 +45,35 @@ def test_colorkey_meets_segment_targets(fixture_set, tmp_path, fid):
 def test_colorkey_f06_thin_limbs_exempt(fixture_set, tmp_path):
     report = _segment_copy(fixture_set, "F06", tmp_path)
     assert_targets(report, "segment", ["F06"])
+
+
+def test_corrective_clicks_on_second_frame_change_f09(fixture_set, tmp_path):
+    """Clicks on a second frame of F09 (after the figures cross) are honoured: the frames that
+    frame owns change and improve, the frames nearer the first prompt are untouched. The clicks
+    are placed from GT the way the fixtures' default prompts are (deepest visible point)."""
+    root = tmp_path / "F09"
+    shutil.copytree(fixture_set.project_dir("F09"), root)
+    project = Project.open(root)
+    gt_dir = fixture_set.gt_dir("F09")
+    gt = read_gt_masks(gt_dir)
+    other = read_gt_masks(gt_dir, "occluders", "o1")
+    run_segment(project, "s001", "c1")
+    before = project.read_masks("s001", "c1")
+    first = load_prompts(project, "s001", "c1").character[0].frame
+    t = 50  # the figures are apart again; the default prompt frame is before the crossing
+    x, y = deepest_point(((gt[t] > 0) & (other[t] == 0)).astype(np.uint8))
+    nx, ny = deepest_point((other[t] > 0).astype(np.uint8))
+    add_click(project, "s001", "c1", PointPrompt(t, nx, ny, 0))
+    add_click(project, "s001", "c1", PointPrompt(t, x, y, 1))
+    rec = run_segment(project, "s001", "c1")
+    after = project.read_masks("s001", "c1")
+    assert rec["prompt_frames"] == [first, t]
+    near_first = [i for i in before if abs(i - first) <= abs(i - t)]
+    owned = [i for i in before if abs(i - t) < abs(i - first)]
+    assert all(np.array_equal(before[i], after[i]) for i in near_first)
+    # Measured: only crossing frame 43 changes (IoU 0.691 to 0.783); the rest already agree.
+    assert any(not np.array_equal(before[i], after[i]) for i in owned)
+    iou_before = mask_iou({i: before[i] for i in owned}, {i: gt[i] for i in owned})
+    iou_after = mask_iou({i: after[i] for i in owned}, {i: gt[i] for i in owned})
+    assert iou_after > iou_before
+    assert_targets(evaluate(root, gt_dir, stages=["segment"]), "segment", ["F09"])

@@ -33,7 +33,9 @@ Shadow mode (`target="shadow"`): a temporal-median background is estimated from 
 Rival tracking (object mode, a prompted frame with negative clicks): the negatively clicked
 figure is learned as a second object, if it shares a colour with the character (skin), and
 tracked alongside it. Each connected piece both claim goes to the figure whose own pixels
-border it more (the shirt an arm hangs from), else to the nearer previous mask.
+border it more (the shirt an arm hangs from), else to the nearer previous mask. The same split
+settles the prompted frame itself. The rival is carried into later prompted frames that have
+no negative click of their own.
 
 Frames are median-filtered (3x3) against compression noise only if the fill under the first
 positive click is noisy (`denoise="auto"`); a lossless source keeps its 1 px outlines.
@@ -47,7 +49,7 @@ exactly where another figure touches the character.
 
 import dataclasses
 import logging
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 import cv2
@@ -283,12 +285,18 @@ class ColorKeySegmenter:
         if self.target == "shadow":
             self._bg = self._background(frames)
         out: dict[int, Mask] = {}
-        prev_end: tuple[_Model, _State, int] | None = None
+        # (model, state, rival model, rival state, frame) at the end of the previous run
+        prev_end: tuple | None = None
         for i, run in enumerate(runs):
             inherited = None
+            carried = None
             if prev_end is not None:
-                pmodel, pstate, pframe = prev_end
-                inherited = (self._advance(pmodel, pstate, pframe, run.prompt_frame), pmodel)
+                pmodel, pstate, rmodel, rstate, pframe = prev_end
+                steps = range(pframe + 1, run.prompt_frame + 1)
+                st, rst = self._track(pmodel, pstate, rmodel, rstate, steps)
+                inherited = (st.mask, pmodel)
+                if rmodel is not None and rst is not None and rst.mask.any():
+                    carried = (rst.mask, rmodel)
             elif not any(p.label == 1 for p in run.prompts):
                 j = next(k for k, r in enumerate(runs) if any(p.label == 1 for p in r.prompts))
                 mask_j, model_j = self._learn(runs[j], None)
@@ -297,20 +305,24 @@ class ColorKeySegmenter:
                 inherited = (self._advance(model_j, st, at, run.prompt_frame), model_j)
             seed, model = self._learn(run, inherited)
             rival = self._learn_rival(run, seed, model)
+            if rival is None and carried is not None and self.target == "object":
+                rival = carried
+            if rival is not None:
+                # Settle what both claim on the prompted frame itself, against the masks
+                # propagated to it (or the fresh ones on a first prompted frame).
+                prev_c = _State(inherited[0] if inherited is not None else seed, seed)
+                prev_r = _State(carried[0] if carried is not None else rival[0], rival[0])
+                st0, rst0 = _contest(prev_c, _State(seed, seed), prev_r, _State(rival[0], rival[0]))
+                seed, rival = st0.mask | _clicked(seed, run.prompts), (rst0.mask, rival[1])
             out[run.prompt_frame] = seed
-            fwd_state = None
+            ends = []
             for steps in (run.forward(), run.backward()):
                 st = _State(seed.copy(), seed.copy())
                 rst = None if rival is None else _State(rival[0].copy(), rival[0].copy())
-                for t in steps:
-                    new = self._step(model, st, t)
-                    if rst is not None and rival is not None:
-                        new, rst = _contest(st, new, rst, self._step(rival[1], rst, t))
-                    st = new
-                    out[t] = st.mask
-                fwd_state = fwd_state or st
+                ends.append(self._track(model, st, rival and rival[1], rst, steps, out))
             if i + 1 < len(runs):
-                prev_end = (model, fwd_state, run.last)
+                fst, frst = ends[0]
+                prev_end = (model, fst, rival and rival[1], frst, run.last)
         self._cache.clear()
         return {t: np.where(out[t], 255, 0).astype(np.uint8) for t in sorted(out)}
 
@@ -355,8 +367,7 @@ class ColorKeySegmenter:
             return None
         flipped = [PointPrompt(p.frame, p.x, p.y, 1 - p.label) for p in run.prompts]
         mask, rmodel = self._learn_object(dataclasses.replace(run, prompts=flipped), None)
-        mask &= ~seed
-        if np.count_nonzero(mask) < self.acquire_px or not len(rmodel.palette):
+        if np.count_nonzero(mask & ~seed) < self.acquire_px or not len(rmodel.palette):
             return None
         shared = _min_dist2(rmodel.palette[None], model.palette)[0] < self.palette_tol**2
         if not shared.any():
@@ -375,6 +386,25 @@ class ColorKeySegmenter:
             img = (cv2.medianBlur(raw, 3) if self._blur else raw).astype(np.float32)
             self._cache[t] = img
         return img
+
+    def _track(
+        self,
+        model: _Model,
+        st: _State,
+        rmodel: _Model | None,
+        rst: _State | None,
+        steps: Iterable[int],
+        out: dict[int, np.ndarray] | None = None,
+    ) -> tuple[_State, _State | None]:
+        """Step the character (and the rival, if any) through `steps`; record masks in `out`."""
+        for t in steps:
+            new = self._step(model, st, t)
+            if rmodel is not None and rst is not None:
+                new, rst = _contest(st, new, rst, self._step(rmodel, rst, t))
+            st = new
+            if out is not None:
+                out[t] = st.mask
+        return st, rst
 
     def _advance(self, model: _Model, st: _State, at: int, to: int) -> np.ndarray:
         """Propagate state `st` (valid at frame `at`) to frame `to`; return the mask there."""
@@ -633,6 +663,17 @@ def _contest(prev: _State, st: _State, rprev: _State, rst: _State) -> tuple[_Sta
         return _State(m, m, 0) if m.any() else _State(m, old.last_good, old.lost + 1)
 
     return keep(prev, st.mask & ~give), keep(rprev, rst.mask & ~(both & ~give))
+
+
+def _clicked(mask: np.ndarray, prompts: Sequence[PointPrompt]) -> np.ndarray:
+    """The 8-connected pieces of `mask` under positive clicks (never given away)."""
+    n, labels = cv2.connectedComponents(mask.astype(np.uint8), connectivity=8)
+    keep = np.zeros(n, bool)
+    for p in prompts:
+        if p.label == 1:
+            keep[labels[p.y, p.x]] = True
+    keep[0] = False
+    return keep[labels]
 
 
 def _dist_to(m: np.ndarray) -> np.ndarray:
