@@ -30,6 +30,7 @@ thunkin segment preview proj --shot s001 --out preview.mp4   # red: character, b
 | `prompts.py` | `prompts.json` parsing and `add_click` |
 | `colorkey.py` | weights-free CPU backend for synthetic fixtures and CI |
 | `sam2.py` | SAM 2.1 backend (PyTorch, CPU or GPU) |
+| `expand.py` | one-click expansion: picks the whole-character candidate (numpy only) |
 | `evaluate.py` | `score_masks` and the EVALUATION.md segment targets, for WP-07 / WP-12 |
 
 ## Multiple prompted frames: the merge rule
@@ -99,6 +100,27 @@ pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu  
 pip install -e ".[segment-ml]"
 ```
 
+**One click is enough** (`one_click="mask"`, the default). A single click on a flat-shaded
+figure is ambiguous and SAM 2 on its own keeps the clicked part (the torso, IoU 0.40 on F01).
+So on the first prompted frame, when it has exactly one positive click (negative clicks
+allowed), the backend asks the image model (same checkpoint, `Sam2Model`) for its three
+candidate masks and keeps the **largest plausible** one (`expand.py`):
+- it contains the positive click and none of the negative clicks;
+- it covers at most `max_area_frac=0.5` of the frame;
+- it touches at most `max_border_frac=0.25` of the frame border;
+- its largest connected component holds at least `min_main_frac=0.9` of its pixels.
+If none passes, the model's own choice (highest predicted IoU) is kept. The video session then
+starts from the chosen candidate as a mask prompt. `one_click="box"` instead prompts with the
+clicks plus the candidate's bounding box (padded 5%); `"off"` is WP-03's behaviour. Unchanged:
+- several positive clicks on the first frame (they already say what is meant);
+- clicks on later prompted frames (corrections refine the tracked mask);
+- shadow clicks (`target="shadow"`): a shadow lies on a larger surface, and on F04 the largest
+  plausible candidate was the floor.
+Occluder clicks are expanded (F03 pillar IoU 0.985 from one click; WP-03 measured 0.151 from
+one click on its synthetic pillar). The decision (chosen candidate, areas, scores, reasons) is
+in `logs/segment.json` under `expansion`. Cost: one image-model pass on the prompted frame
+(about 1 s on CPU) and the image model's weights in memory (same 156 MB file).
+
 Weights download on first use into `$THUNKIN_CACHE/hf` (default `~/.cache/thunkin/hf`) at the
 pinned revision; the SHA256 of `model.safetensors` is checked on every load. Pass
 `download=False` to forbid downloading (tests do). A requested CUDA/MPS device that is absent
@@ -139,7 +161,7 @@ and arms after the crossing in F09 (0.835); before `denoise="auto"` it lost F06'
 (0.479). F06 is exempt for colorkey (WP-03 brief): its limbs are 3 px strokes in a field of
 similar thin strokes of nearly the same colour, so colour keying finds the head and torso but
 not the limbs. F09 recovers after the crossing, but the 4–6 crossing frames themselves score
-0.18–0.67. sam2 was not run on the fixtures (see below).
+0.18–0.67. sam2 from the same one click is below.
 
 Corrective clicks on F09 (a negative click on the other figure and a positive click on the
 character, placed at the GT deepest points, added to the default prompts; shot IoU 0.9412
@@ -153,6 +175,91 @@ without them):
 
 So on F09 corrective clicks are honoured but change little: the crossing frames 37–42 come
 out the same from either prompted frame.
+
+### WP-01 fixtures (sam2, one click)
+
+`scripts/segment_fixture_eval.py` (manual, not CI): each fixture project segmented by the real
+stage from its default `prompts.json` (one torso click; F09 adds a negative click on the other
+figure, F03 an occluder click, F04 a shadow click), scored by `thunkin.eval.evaluate(...,
+stages=["segment"])` against the EVALUATION.md targets. sam2 Hiera-Tiny, CPU float32,
+`one_click="mask"` (default), seed 0 fixtures, **every frame of every fixture** (no subset was
+needed). Machine: 4 CPU cores shared with other jobs, no GPU, torch 2.15 CPU, transformers
+5.27.1. Times are from `logs/segment.json`. They are **noisy**: F01 took 327.4 s in one run and
+160.5 s in another with identical masks, and F09 took 289.9 s and 259.0 s. "char s" is the
+character pass; "stage s" includes the occluder (F03) and shadow (F04) passes.
+
+| Fixture | Frames | mask_iou | mask_boundary_f | Target | Result | colorkey IoU / F | char s | s/frame | stage s |
+|---|---|---|---|---|---|---|---|---|---|
+| F01 walk_static | all 72, prompt 40 | 0.9749 | 0.9888 | IoU >= 0.92 | pass | 0.9877 / 0.9959 | 157.4 | 2.19 | 160.5 |
+| F02 walk_pan | all 72, prompt 40 | 0.9711 | 0.9876 | IoU >= 0.92 | pass | 0.9707 / 0.9903 | 148.8 | 2.07 | 149.5 |
+| F03 occluded | all 96, prompt 82 | 0.9407 | 0.9820 | IoU >= 0.92 | pass | 0.9530 / 0.9771 | 191.5 | 1.99 | 389.3 |
+| F04 shadow | all 72, prompt 40 | 0.9697 | 0.9881 | IoU >= 0.92 | pass | 0.9838 / 0.9946 | 151.4 | 2.10 | 369.2 |
+| F05 jump | all 72, prompt 36 | 0.9749 | 0.9888 | IoU >= 0.92 | pass | 0.9858 / 0.9918 | 141.7 | 1.97 | 142.4 |
+| F06 thin_limbs | all 72, prompt 38 | 0.8932 | 0.9493 | IoU >= 0.85, F >= 0.80 | **pass** | 0.5773 / 0.5664 | 146.4 | 2.03 | 147.0 |
+| F09 two_figures | all 72, prompt 26 | 0.9687 | 0.9856 | IoU >= 0.92 | pass | 0.9412 / 0.9499 | 256.1 | 3.56 | 259.0 |
+
+sam2 meets every segmentation target, F06 included, where colorkey fails. colorkey is
+0.01–0.02 IoU higher on F01, F03, F04 and F05: its masks follow the fixture's own outline
+pixels exactly. On F09's crossing frames 37–42 sam2 scores 0.91–0.96 per frame; colorkey
+scores 0.18–0.67. The second run of F01, F06 and F09 reproduced the masks' scores to four
+decimals (CPU, float32).
+
+**Strategy comparison** (full 72 frames each):
+
+| Fixture | one_click | mask_iou | mask_boundary_f | bottom-row jitter px (max) | stage s |
+|---|---|---|---|---|---|
+| F01 | off (WP-03) | 0.4022 | 0.3466 | 1.9524 (4) | 662.8 |
+| F01 | mask | 0.9749 | 0.9888 | 0.0 (0) | 327.4 |
+| F01 | box | 0.9751 | 0.9885 | 0.0 (0) | 319.8 |
+| F09 | mask | 0.9687 | 0.9856 | 2.2392 (13) | 289.9 |
+| F09 | box | 0.9695 | 0.9865 | 2.2392 (13) | 592.9 |
+| F06 | mask | 0.8932 | 0.9493 | 0.2374 (1) | 256.2 |
+| F06 | box | 0.9004 | 0.9572 | 1.3071 (11) | 202.0 |
+
+On every fixture's prompt frame the largest candidate was the whole figure. Its IoU with GT
+on that frame was 0.877 (F06) to 0.974, and it was chosen every time. SAM 2's own top-scoring
+candidate was a part (IoU 0.38–0.56) on 6 of the 7 fixtures. `box` is at most 0.0072 IoU
+better, but it put an 11 px bottom-row outlier into F06. `mask` is the default: its first
+frame is the chosen candidate itself, and it is the steadier of the two. Neither strategy
+depends on colorkey, so neither degrades on real footage when colour keying fails. Wall times
+in this table come from the first, more contended runs.
+
+**Mask stability** (the anchor follows the mask's bottom row; WP-12b: anchor jitter fails above
+about +-1 px of edge noise per frame). "bottom-row jitter" = std over frames of (b_t - b_{t-1})
+- (g_t - g_{t-1}), with b and g the lowest rows of the predicted and GT masks
+(`anchor_jitter`'s formula). "feet anchor jitter" = the transform's own feet anchors
+(`compute_anchors`, 7-frame median) on these masks, scored with `anchor_jitter` against the
+harness's GT reference. The GT masks give 0.0 on every fixture except F05 (0.1678). "median"
+= after the WP-03 3-frame temporal median.
+
+| Fixture | backend | bottom-row jitter px | max step err px | steps > 1 px | feet anchor jitter | median: IoU / F | median: bottom-row jitter |
+|---|---|---|---|---|---|---|---|
+| F01 | sam2 | 0.0 | 0 | 0 | 0.0 | 0.8951 / 0.8970 | 0.7872 |
+| F01 | colorkey | 0.0 | 0 | 0 | 0.0 | 0.9017 / 0.8980 | 0.7872 |
+| F02 | sam2 | 0.0 | 0 | 0 | 0.0 | 0.9342 / 0.9417 | 0.8392 |
+| F03 | sam2 | 9.2857 | 62 | 0.053 | 0.0 | 0.9015 / 0.9326 | 9.5614 |
+| F03 | colorkey | 9.4496 | 61 | 0.118 | 0.0 | 0.9058 / 0.9222 | 9.8632 |
+| F04 | sam2 | 0.0 | 0 | 0 | 0.0 | 0.8919 / 0.8991 | 0.8049 |
+| F05 | sam2 | 0.2907 | 1 | 0 | 0.2907 | 0.8980 / 0.8910 | 0.9193 |
+| F05 | colorkey | 0.0 | 0 | 0 | 0.1678 | 0.9027 / 0.8899 | 0.9038 |
+| F06 | sam2 | 0.2374 | 1 | 0 | 0.0 | 0.8431 / 0.8169 | 0.9929 |
+| F06 | colorkey | 14.2286 | 42 | 0.845 | 4.6515 | 0.5501 / 0.4338 | 4.3994 |
+| F09 | sam2 | 2.2392 | 13 | 0.056 | 0.0 | 0.8891 / 0.8967 | 0.7316 |
+| F09 | colorkey | 2.2139 | 11 | 0.085 | 0.5035 | 0.8640 / 0.8673 | 1.2671 |
+
+On F01 sam2's bottom row moves exactly with GT's: jitter 0.0 px. The large F03 and F09
+numbers come from a few frames, and colorkey has the same frames:
+- F03 frames 57–68, where the figure re-emerges from behind the pillar (GT area 57–2776 px; the
+  prediction lacks the leg sliver, IoU 0.71–0.93);
+- F09 frames 37 (a foot lost, 13 px) and 41 (3 px), during the crossing.
+On these frames the GT feet are hidden or the frames are isolated, so the transform's feet
+anchors are unaffected (0.0). **The temporal median makes things worse on every fixture**: it
+lags moving feet by a frame and lowers IoU by 0.04–0.08, so it stays off.
+
+Other masks: F03 occluder (one click on the pillar, expanded) IoU 0.9853 with sam2 and 0.5398
+with colorkey. F04 shadow (one click, not expanded) IoU **0.115** with sam2 and 0.5963 with
+colorkey. Expanding the shadow click chose the floor (0.0127); that is why shadows are no
+longer expanded.
 
 ### WP-03 synthetic clips
 
@@ -202,7 +309,7 @@ positive click on the head at frame 28, where they overlap.
 | sam2 | 0 | two_figures +corrective | off | 0.9667 | 0.9925 | 0 | 112.826 | 113.273 | - |
 | sam2 | 0 | thin_limbs | off | 0.9326 | 0.9814 | 0 | 88.084 | 88.644 | - |
 
-sam2 rows use the whole-figure prompt and its own default settings (Hiera-Tiny, CPU, float32,
+sam2 rows (WP-03, before one-click expansion) use the whole-figure prompt and its own default settings (Hiera-Tiny, CPU, float32,
 `download=False`). The occluder IoU of 0.151 with sam2 is real: one click on the pillar selects
 a single stone course, not the pillar; an occluder needs several clicks (or a box prompt, not
 implemented) with sam2. It still removed the pillar region it found from the character.
@@ -242,22 +349,35 @@ reported.
 - colorkey shadow mode assumes a static camera (temporal-median background); with a pan it will
   fail. Shadow IoU 0.80–0.82 on the soft synthetic shadow at a 50% threshold.
 - colorkey occluder mode needs one click per differently coloured part of the occluder.
-- **sam2 needs more than one click on stylised figures.** A single click on a flat part (arm,
-  torso) is ambiguous and SAM selects the part. The CLI help and this README tell users to click
-  two or three distinct parts (head, torso, legs).
+- **sam2 one-click expansion assumes the character is the largest plausible thing under the
+  click.** That holds on every fixture. It can fail when the character stands on, or is part
+  of, a larger connected region under half the frame (a character on a small platform it
+  merges with, a crowd). Then add clicks on the same frame: with two or more positive clicks
+  nothing is expanded. Tuning knobs: `max_area_frac`, `max_border_frac`, `min_main_frac`. A
+  close-up character covering more than half the frame is rejected, and the backend falls back
+  to the model's own choice (usually a part) with a warning: raise `max_area_frac` or click
+  several parts.
+- **sam2 shadows are weak**: one click on F04's soft shadow gives IoU 0.115 (colorkey 0.596).
+  SAM finds no crisp edge on a soft shadow over textured floor. Shadow clicks are not expanded
+  (expansion chose the floor). Add several shadow clicks, or use colorkey's shadow mode on
+  static shots.
+- sam2 on occlusion entry and exit: the frames where only a sliver of the character is visible
+  (F03 57–68) score 0.71–0.93 and their bottom row is off by up to 62 px (colorkey: the same).
 - sam2 on CPU is slow: 1.8–6.0 s per frame measured on 4 cores (a 10 s, 24 fps shot takes
   roughly 7–24 min).
   Use `--device cuda` where available. Not measured on a GPU.
 - sam2 loads the whole shot into the model session at 1024x1024 float32 (12 MB per frame):
   a 60 s, 24 fps shot needs about 17 GB. Long shots should be split; not handled yet.
-- sam2 with a single click on an occluder made of several fills (pillar with stone courses)
-  segmented one course only (occluder IoU 0.151). Occluders need several clicks with sam2.
+- sam2 occluders: one click on WP-03's synthetic pillar (stone courses) segmented one course
+  only (IoU 0.151) before one-click expansion. With expansion, F03's pillar gives 0.985. The
+  synthetic pillar was not re-run.
 - sam2 shadow masks follow the clicked dark region; soft shadow edges are thresholded by the
   model, not by `shadow_threshold` (that parameter is colorkey only).
 - colorkey fails F06 (IoU 0.5773, boundary F 0.5664; exempt per the WP-03 brief): thin limbs
   in clutter of the same colour family are not keyed.
-- sam2 has not been run on the WP-01 fixtures (CPU time, about 2–6 s per frame); its numbers
-  are on WP-03's synthetic clips only. Neither backend has been run on real footage.
+- sam2 has been run on the WP-01 fixtures (one click, all frames; table above) and WP-03's
+  synthetic clips, but **neither backend has been run on real footage**. The fixtures are
+  flat-shaded, so they favour both backends.
 - Corrective clicks placed while two figures overlap heavily make colorkey worse: on
   `two_figures` (seed 0, shot IoU 0.9323 without them) the clip's automatic click pair moved
   to frame 30, 32 or 34 gave 0.8676, 0.7867 and 0.8665; at frame 28 it gives 0.9342. The

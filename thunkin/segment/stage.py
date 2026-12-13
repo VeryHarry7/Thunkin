@@ -104,6 +104,7 @@ def run_segment(
 
     seg = make("object")
     raw: dict[str, dict[int, Mask]] = {"character": segment(seg, prompts.character, "character")}
+    expansion = getattr(seg, "last_expansion", None)  # sam2 one-click expansion, if it ran
     occ_seg = make("occluder") if any(prompts.occluders.values()) else None
     for occ_id, pts in prompts.occluders.items():
         if pts:
@@ -166,6 +167,7 @@ def run_segment(
         },
         "empty_frames": len(empty),
         "timings": timings,
+        **({"expansion": expansion} if expansion else {}),
         "warnings": warnings,
     }
     for w in warnings:
