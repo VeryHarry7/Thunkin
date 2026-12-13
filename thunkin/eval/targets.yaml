@@ -1,0 +1,56 @@
+# Phase 1/2 exit targets: a mirror of docs/EVALUATION.md section 4. Changing a number here is a
+# reviewed diff; do not edit it to make a test pass.
+#
+# Fields
+#   id          stable row id
+#   stage       shots | segment | plate | scale | composite | track | warp | pipeline
+#   metric      name in thunkin.eval.metrics
+#   fixtures    list of fixture ids, or "all"; empty = not a fixture metric
+#   comparator  ">=", "<=" or "=="
+#   threshold   number
+#   where       optional; measurement parameters that must match, e.g. factor: [0.5, 1.4, 2.0]
+#               (every listed value must be measured, otherwise that value is "not run")
+#   note        free text shown in the report
+targets:
+  - {id: shots.f1.cut, stage: shots, metric: shot_boundary_f1, fixtures: [F08], comparator: "==", threshold: 1.0}
+  - id: shots.f1.no_false_cuts
+    stage: shots
+    metric: shot_boundary_f1
+    fixtures: [F01, F02, F03, F04, F05, F06, F07]
+    comparator: "=="
+    threshold: 1.0
+    note: no false cuts (the expected cut set is empty)
+
+  - {id: segment.iou.main, stage: segment, metric: mask_iou, fixtures: [F01, F02, F03, F04, F05, F09], comparator: ">=", threshold: 0.92}
+  - {id: segment.iou.thin, stage: segment, metric: mask_iou, fixtures: [F06], comparator: ">=", threshold: 0.85}
+  - {id: segment.boundary.thin, stage: segment, metric: mask_boundary_f, fixtures: [F06], comparator: ">=", threshold: 0.80}
+
+  - {id: plate.psnr.static, stage: plate, metric: plate_psnr, fixtures: [F01, F04], comparator: ">=", threshold: 32.0, note: dB}
+  - {id: plate.psnr.pan, stage: plate, metric: plate_psnr, fixtures: [F02], comparator: ">=", threshold: 28.0, note: dB}
+  - {id: plate.flicker, stage: plate, metric: plate_temporal_flicker, fixtures: [F01, F02], comparator: "<=", threshold: 1.0, note: grey levels}
+
+  - id: scale.accuracy
+    stage: scale
+    metric: scale_accuracy
+    fixtures: [F01]
+    comparator: "<="
+    threshold: 0.03
+    where: {factor: [0.5, 1.4, 2.0]}
+  - {id: scale.jitter, stage: scale, metric: anchor_jitter, fixtures: [F01, F05], comparator: "<=", threshold: 0.5, note: px}
+  - {id: scale.contact, stage: scale, metric: ground_contact_error, fixtures: [F01, F04], comparator: "<=", threshold: 1.5, note: px}
+
+  - {id: composite.identity, stage: composite, metric: untouched_identity, fixtures: all, comparator: "==", threshold: 1.0}
+  - {id: composite.occluder, stage: composite, metric: occluder_integrity, fixtures: [F03], comparator: ">=", threshold: 0.999}
+
+  - {id: track.error, stage: track, metric: track_error, fixtures: [F10], comparator: "<=", threshold: 2.0, note: px}
+
+  - {id: warp.target, stage: warp, metric: warp_target_error, fixtures: [F10], comparator: "<=", threshold: 1.5, note: px}
+  - {id: warp.identity, stage: warp, metric: untouched_identity, fixtures: [F10], comparator: "==", threshold: 1.0}
+
+  - id: pipeline.wall_time
+    stage: pipeline
+    metric: wall_time_s
+    fixtures: []
+    comparator: "<="
+    threshold: 600.0
+    note: 10 s 720p clip, CPU, 8 cores; not measurable on the 640x360 fixtures

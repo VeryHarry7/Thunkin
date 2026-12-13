@@ -84,7 +84,7 @@ Rules:
 - RGBA layers under `layers/` are cropped to the bounding box for storage; `index.json` holds `{frame: [x0, y0, w, h]}`. Layers under `transformed/` are full-frame canvases so the compositor does no bookkeeping.
 - A stage that cannot produce a frame (e.g. character absent) writes an all-zero mask / fully transparent layer rather than skipping the file. Every frame of a shot always has every file. An empty cropped layer is stored as a 1×1 transparent PNG with the `index.json` entry `[0, 0, 1, 1]`.
 - All reads and writes of contract paths go through `thunkin.io.project.Project` (path helpers, `write_masks`/`read_masks`, `write_layers`/`read_layer`, `write_frames`/`read_frames`, `write_doc`/`read_doc`, `add_shot`, `frames(shot_id) -> FrameSource`). Stages do not build contract paths by hand. `Project` validates shapes, dtypes and mask values on write and uses atomic directory replacement, so a crashed stage leaves the previous output intact.
-- Stages may cache in `logs/` or a `cache/` subdirectory; nothing under `cache/` is a contract.
+- Stages may cache in `logs/` or a `cache/` subdirectory; nothing under `cache/` is a contract. Two optional cache outputs are read by the evaluation harness when present and should be written by the stages that own them: the plate stage writes its dilated hole as 0/255 masks in `characters/<char_id>/cache/holes/%06d.png` (otherwise the harness falls back to dilating the GT mask by 6 px and marks the row FALLBACK); the proportion-warp stage writes `edits/<edit_id>/cache/warp_eval.json` = `{"warped": {frame: {name: [x, y]}}, "targets": {...}}` to enable `warp_target_error`.
 
 ## 3. JSON schemas
 
@@ -138,7 +138,7 @@ All JSON is UTF-8, keys in `snake_case`. Schemas live in `thunkin/schemas/*.json
     {"type": "redesign", "reference_frame": 12, "reference_image": "edits/e001/reference.png", "prompt": "...", "strength": 0.6}
   ],
   "composite": {"feather_px": 2, "apply_cleanup": false},
-  "backends": {"segment": "sam2", "plate": "median+propainter", "transform": "affine", "cleanup": null}
+  "backends": {"segment": "sam2", "plate": "median+telea", "transform": "affine", "cleanup": null}
 }
 ```
 Operations are applied in order. Phase 1 supports only `scale`; unknown operation types are a hard error, not ignored.
@@ -265,7 +265,7 @@ Pixels where `plate == original` and no layer touches must be bit-identical to t
 
 - Stages validate their inputs against the schemas and the directory rules on entry and fail fast with a message naming the file.
 - Partial outputs are written to a temporary sibling directory and moved into place on success, so a crashed stage never leaves a half-written contract directory.
-- Every stage writes `logs/<stage>.json` with timings, backend name and version, parameters, and warnings. Handoff reports quote these numbers rather than estimates.
+- Every stage writes `logs/<stage>.json` via `thunkin.io.stagelog.StageLog`: `{stage, backend, params, timings: {<step>_s, total_s}, warnings: [...], ...stage-specific}`. Handoff reports quote these numbers rather than estimates.
 
 ## 9. What is deliberately not in the architecture
 

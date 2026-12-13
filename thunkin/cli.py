@@ -233,6 +233,288 @@ def segment_preview(
     typer.echo(f"wrote {path}")
 
 
+shots_app = typer.Typer(help="Shot detection.", no_args_is_help=True)
+app.add_typer(shots_app, name="shots")
+
+
+@shots_app.command("detect")
+def shots_detect(
+    project: Annotated[Path, typer.Argument(help="Project directory created by `thunkin init`.")],
+    backend: Annotated[str, typer.Option(help="Shot detector backend.")] = "histogram",
+    min_shot_frames: Annotated[int, typer.Option(help="Minimum shot length in frames.")] = 12,
+    override: Annotated[
+        str | None,
+        typer.Option(help="Comma-separated shot start frames, e.g. 0,96,200; skips detection."),
+    ] = None,
+    force: Annotated[
+        bool, typer.Option(help="Delete existing shots even if they have downstream data.")
+    ] = False,
+) -> None:
+    """Split the source into shots and write shots/<id>/shot.json for each."""
+    from thunkin.shots.run import detect_shots
+
+    try:
+        proj = Project.open(project)
+        spans = detect_shots(
+            proj,
+            backend=backend,
+            min_shot_frames=min_shot_frames,
+            override=override,
+            force=force,
+        )
+    except ThunkinError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"{len(spans)} shot(s):")
+    for s in spans:
+        typer.echo(f"  {s.shot_id}: frames {s.start_frame}-{s.end_frame}")
+
+
+plate_app = typer.Typer(
+    help="Clean background plate: the shot with the character (and shadow) removed.",
+    no_args_is_help=True,
+)
+app.add_typer(plate_app, name="plate")
+
+
+@plate_app.command("build")
+def plate_build(
+    project: Annotated[Path, typer.Argument(help="Project directory created by `thunkin init`.")],
+    shot: Annotated[str, typer.Option("--shot", help="Shot id, e.g. s001.")],
+    char: Annotated[
+        str, typer.Option("--char", help="Character id whose masks to remove, e.g. c1.")
+    ],
+    backend: Annotated[
+        str,
+        typer.Option(
+            help="median+telea (default: rebuild from other frames, inpaint only what was never "
+            "seen), median (locked-off camera), aligned_median (panning camera), "
+            "telea (per-frame inpainting only)."
+        ),
+    ] = "median+telea",
+    margin_px: Annotated[
+        int,
+        typer.Option(
+            "--margin-px",
+            help="Grow the character+shadow mask by this many pixels so outline edges are "
+            "removed too. Raise it if you see a faint ghost outline in the plate.",
+        ),
+    ] = 6,
+) -> None:
+    """Remove the character and its shadow from every frame of a shot.
+
+    Needs the character masks (`thunkin segment`) for the shot.
+
+    Writes the plate frames, sets the shot's camera type and writes logs/plate.json.
+    """
+    from thunkin.plate.run import build_plate
+
+    try:
+        proj = Project.open(project)
+        res = build_plate(proj, shot, char, backend=backend, margin_px=margin_px)
+    except ThunkinError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    s = res.stats
+    typer.echo(
+        f"plate {shot}/{char}: camera {res.camera.camera}, {s.get('reconstruction')}; "
+        f"{s.get('reconstructed_px', 0)} hole px rebuilt from other frames, "
+        f"{s.get('inpainted_px', 0)} inpainted"
+    )
+    for w in res.warnings:
+        typer.echo(f"warning: {w}", err=True)
+
+
+@plate_app.command("preview")
+def plate_preview(
+    project: Annotated[Path, typer.Argument(help="Project directory.")],
+    shot: Annotated[str, typer.Option("--shot", help="Shot id, e.g. s001.")],
+    char: Annotated[str, typer.Option("--char", help="Character id, e.g. c1.")],
+    out: Annotated[Path, typer.Option("--out", help="Video file to write, e.g. plate.mp4.")],
+    compare: Annotated[
+        bool, typer.Option(help="Show the source on the left and the plate on the right.")
+    ] = False,
+) -> None:
+    """Encode the built plate of a shot to a video so you can check it at full speed."""
+    from thunkin.plate.run import preview
+
+    try:
+        path = preview(Project.open(project), shot, char, out, compare=compare)
+    except ThunkinError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"wrote {path}")
+
+
+fixtures_app = typer.Typer(
+    help="Synthetic test clips with exact ground truth.", no_args_is_help=True
+)
+app.add_typer(fixtures_app, name="fixtures")
+
+
+@fixtures_app.command("generate")
+def fixtures_generate(
+    out: Annotated[Path, typer.Option("--out", help="Directory to write the fixtures into.")],
+    only: Annotated[
+        str | None, typer.Option("--only", help="Comma-separated ids or names, e.g. F01,F03.")
+    ] = None,
+    seed: Annotated[int, typer.Option(help="Seed; the same seed gives identical fixtures.")] = 0,
+    jobs: Annotated[
+        int | None, typer.Option(help="Parallel processes (default: min(4, CPU count)).")
+    ] = None,
+) -> None:
+    """Generate synthetic fixture clips: a project directory plus a gt/ folder for each."""
+    from thunkin.fixtures.export import generate
+
+    try:
+        fs = generate(out, only, seed, jobs=jobs)
+    except ThunkinError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    for fid in fs.ids:
+        typer.echo(f"{fs.dir(fid)}  ({fs.per_fixture_seconds[fid]:.1f} s)")
+    typer.echo(f"generated {len(fs.ids)} fixtures in {fs.seconds:.1f} s")
+
+
+eval_app = typer.Typer(
+    help="Evaluation harness: metrics vs targets, contact sheets.", no_args_is_help=True
+)
+app.add_typer(eval_app, name="eval")
+
+
+def _fixture_root(fixtures: str, work: Path) -> Path:
+    """`all` generates (or reuses) the fixture set under `work`; anything else is a directory."""
+    if fixtures != "all":
+        root = Path(fixtures)
+        if not root.is_dir():
+            typer.echo(f"error: fixtures directory {root} does not exist", err=True)
+            raise typer.Exit(1)
+        return root
+    if not (work / "fixtures.json").is_file():
+        from thunkin.fixtures.export import generate
+
+        generate(work)
+    return work
+
+
+@eval_app.command("run")
+def eval_run(
+    fixtures: Annotated[
+        str,
+        typer.Option(
+            help="Directory of fixtures (from `thunkin fixtures generate`), or `all` to "
+            "generate/reuse the full set under --work."
+        ),
+    ] = "all",
+    out: Annotated[
+        Path | None, typer.Option(help="Report path (default reports/<date>.md).")
+    ] = None,
+    only: Annotated[
+        str | None, typer.Option(help="Comma-separated fixture ids, e.g. F01,F03.")
+    ] = None,
+    stages: Annotated[
+        str | None, typer.Option(help="Comma-separated stages to evaluate (default: all).")
+    ] = None,
+    work: Annotated[Path, typer.Option(help="Where `--fixtures all` keeps the fixtures.")] = Path(
+        ".thunkin_fixtures"
+    ),
+    sheets: Annotated[
+        bool, typer.Option(help="Also write contact sheets next to the report.")
+    ] = True,
+    gt_as_outputs: Annotated[
+        bool,
+        typer.Option(
+            "--gt-as-outputs",
+            help="Harness self-check: first copy each fixture's ground truth in as if it were "
+            "stage output (into a scratch copy under --work); every score should be perfect.",
+        ),
+    ] = False,
+) -> None:
+    """Evaluate fixture projects against their ground truth and write a Markdown report.
+
+    Exits 1 if any target fails or errors; stages that have not run are reported as "not run".
+    """
+    import datetime
+
+    from thunkin.eval.runner import evaluate, fixture_dirs
+    from thunkin.eval.sheets import contact_sheets
+
+    root = _fixture_root(fixtures, work)
+    want = {o.strip().upper() for o in only.split(",")} if only else None
+    stage_list = [s.strip() for s in stages.split(",")] if stages else None
+    out = out or Path("reports") / f"{datetime.date.today().isoformat()}.md"
+    dirs = [d for d in fixture_dirs(root) if want is None or d.name.split("_")[0].upper() in want]
+    if not dirs:
+        typer.echo(f"error: no fixtures found in {root}", err=True)
+        raise typer.Exit(1)
+    try:
+        from thunkin.eval.runner import Report
+
+        report = Report()
+        scratch = work / "gt_as_outputs"
+        sheet_root = root
+        if gt_as_outputs:
+            from thunkin.eval.selftest import copy_project, install_gt_outputs
+
+            sheet_root = scratch
+        for d in dirs:
+            project = d / "project"
+            if gt_as_outputs:
+                project = scratch / d.name / "project"
+                if not project.exists():
+                    copy_project(d / "project", project)
+                    install_gt_outputs(project, d / "gt", with_proportions=d.name.startswith("F10"))
+                (scratch / d.name / "gt").unlink(missing_ok=True)
+                (scratch / d.name / "gt").symlink_to((d / "gt").resolve())
+            report = report.merge(evaluate(project, d / "gt", stage_list))
+        sheet_paths: list[Path] = []
+        if sheets:
+            sheet_dir = out.with_suffix("")
+            sheet_paths = contact_sheets(sheet_root, sheet_dir, want)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        rel = [Path(p.parent.name) / p.name for p in sheet_paths]
+        out.write_text(report.to_markdown(sheets=rel), encoding="utf-8")
+    except ThunkinError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    c = report.counts()
+    typer.echo(
+        f"{out}: {c['pass']} pass, {c['fail']} fail, {c['error']} error, "
+        f"{c['not_run']} not run, {c['info']} info"
+    )
+    if c["fail"] or c["error"]:
+        raise typer.Exit(1)
+
+
+@eval_app.command("sheet")
+def eval_sheet(
+    fixtures: Annotated[
+        str, typer.Option(help="Directory of fixtures, or `all` (see `eval run`).")
+    ] = "all",
+    out: Annotated[Path, typer.Option(help="Directory for the PNG sheets.")] = Path(
+        "reports/sheets"
+    ),
+    only: Annotated[str | None, typer.Option(help="Comma-separated fixture ids.")] = None,
+    work: Annotated[Path, typer.Option(help="Where `--fixtures all` keeps the fixtures.")] = Path(
+        ".thunkin_fixtures"
+    ),
+) -> None:
+    """Write one contact sheet per fixture: source, mask, plate and composite for 3 frames.
+
+    Panels whose stage output does not exist are grey placeholders naming the missing stage.
+    """
+    from thunkin.eval.sheets import contact_sheets
+
+    root = _fixture_root(fixtures, work)
+    want = {o.strip().upper() for o in only.split(",")} if only else None
+    paths = contact_sheets(root, out, want)
+    for p in paths:
+        typer.echo(str(p))
+    if not paths:
+        typer.echo(f"error: no fixtures found in {root}", err=True)
+        raise typer.Exit(1)
+
+
 def _stub(name: str, help_text: str) -> None:
     def command() -> None:
         typer.echo("not implemented in this build", err=True)
@@ -243,14 +525,11 @@ def _stub(name: str, help_text: str) -> None:
 
 
 for _name, _help in [
-    ("shots", "Detect shots in a project (not implemented in this build)."),
-    ("plate", "Build the clean background plate (not implemented in this build)."),
     ("track", "Track control points for proportion edits (not implemented in this build)."),
     ("transform", "Apply an edit to the character layer (not implemented in this build)."),
     ("composite", "Composite edited layers over the plate (not implemented in this build)."),
     ("cleanup", "Run the optional cleanup pass (not implemented in this build)."),
     ("render", "Encode edited frames to a video (not implemented in this build)."),
-    ("eval", "Run the evaluation harness (not implemented in this build)."),
     ("run", "Run every stage end to end (not implemented in this build)."),
 ]:
     _stub(_name, _help)

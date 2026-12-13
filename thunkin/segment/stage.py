@@ -170,7 +170,13 @@ def run_segment(
     }
     for w in warnings:
         log.warning("%s/%s: %s", shot_id, char_id, w)
-    update_stage_log(project.logs_dir, "segment", f"{shot_id}/{char_id}", record)
+    latest = {
+        "backend": backend,
+        "params": {"shot": shot_id, "char": char_id, "device": device, **record["backend_params"]},
+        "timings_s": timings,
+        "warnings": warnings,
+    }
+    update_stage_log(project.logs_dir, "segment", f"{shot_id}/{char_id}", record, latest=latest)
     return record
 
 

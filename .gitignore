@@ -9,3 +9,6 @@ reports/
 *.mp4
 *.mov
 *.webm
+
+# Agent worktrees (local only)
+.claude/worktrees/

@@ -13,13 +13,18 @@ from segment_checks import check_segmentation
 from segment_synth import gt_dict, render, to_project
 
 from thunkin.errors import BackendUnavailable
-from thunkin.eval.metrics import frame_iou
+from thunkin.eval.metrics import mask_iou
 from thunkin.segment.stage import check_masks
 from thunkin.types import PointPrompt, ShotSpan
 
 pytestmark = [pytest.mark.gpu, pytest.mark.segment_ml]
 DEVICE = os.environ.get("THUNKIN_SAM2_DEVICE", "cpu")
 RUN_ML = "1" in (os.environ.get("THUNKIN_GPU_TESTS"), os.environ.get("THUNKIN_SEGMENT_ML_TESTS"))
+
+
+def _iou(pred, gt):
+    """IoU of one frame (GT non-empty), via the canonical eval metric."""
+    return mask_iou({0: pred}, {0: gt})
 
 
 @pytest.fixture(scope="module")
@@ -43,7 +48,7 @@ def test_sam2_contract_and_offset_shot(sam2, tmp_path):
     masks = sam2.segment(frames, [*clicks, PointPrompt(12, 5, 5, 0)])
     check_masks(masks, frames.frame_range(), (project.width, project.height), "sam2")
     gt = clip.gt["character"]
-    ious = [frame_iou(masks[i], gt[i]) for i in masks]
+    ious = [_iou(masks[i], gt[i]) for i in masks]
     assert min(ious) > 0.8, ious
 
 

@@ -22,3 +22,15 @@ def tiny_video(tmp_path_factory):
     out = root / "sample.mp4"
     ffmpeg.encode(frames, out, FPS)
     return out
+
+
+@pytest.fixture(scope="session")
+def fixture_set(tmp_path_factory):
+    """All ten synthetic fixtures (F01-F10), generated once per test session.
+
+    Returns a `thunkin.fixtures.export.FixtureSet`: `.project(id)`, `.project_dir(id)`,
+    `.gt_dir(id)`, `.seconds`.
+    """
+    from thunkin.fixtures.export import generate
+
+    return generate(tmp_path_factory.mktemp("fixtures"))

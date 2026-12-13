@@ -12,13 +12,18 @@ from segment_synth import gt_dict
 from typer.testing import CliRunner
 
 from thunkin.cli import app
-from thunkin.eval.metrics import frame_iou, mask_iou
+from thunkin.eval.metrics import mask_iou
 from thunkin.io import ffmpeg
 from thunkin.segment.evaluate import score_masks
 from thunkin.segment.postprocess import PostProcess
 from thunkin.segment.prompts import add_click
 from thunkin.segment.stage import run_segment
 from thunkin.types import PointPrompt
+
+
+def _iou(pred, gt):
+    """IoU of one frame (GT non-empty), via the canonical eval metric."""
+    return mask_iou({0: pred}, {0: gt})
 
 
 @pytest.mark.parametrize("name", ["baseline", "occluded", "two_figures"])
@@ -43,7 +48,7 @@ def test_full_occlusion_gives_zero_masks_then_recovers(synth_project, synth_clip
     assert len(hidden) >= 8
     assert all(not masks[i].any() for i in hidden)
     after = hidden[-1] + 8  # re-acquired once it is back in view
-    assert frame_iou(masks[after], clip.gt["character"][after]) > 0.85
+    assert _iou(masks[after], clip.gt["character"][after]) > 0.85
     assert rec["empty_frames"] >= len(hidden)
     assert any("empty on" in w for w in rec["warnings"])
 
@@ -67,7 +72,7 @@ def test_corrective_clicks_on_second_frame_change_the_result(synth_project, synt
     iou_before = mask_iou({i: before[i] for i in owned}, {i: gt[i] for i in owned})
     iou_after = mask_iou({i: after[i] for i in owned}, {i: gt[i] for i in owned})
     assert iou_after > iou_before
-    assert frame_iou(after[28], gt[28]) > frame_iou(before[28], gt[28])
+    assert _iou(after[28], gt[28]) > _iou(before[28], gt[28])
 
 
 def test_shadow_and_occluder_masks_written(synth_project, synth_clips):
