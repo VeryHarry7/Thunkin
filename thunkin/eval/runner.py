@@ -482,6 +482,8 @@ def _eval_warp(c: _Ctx) -> None:
 
 def _eval_pipeline(c: _Ctx) -> None:
     for p in sorted(c.project.logs_dir.glob("*.json")) if c.project.logs_dir.is_dir() else []:
+        if p.stem == "stage_state":  # `thunkin run` bookkeeping, not a stage log (WP-07)
+            continue
         c.measure("pipeline", "wall_time_s", lambda p=p: M.wall_time_s(p), log=p.stem)
 
 
