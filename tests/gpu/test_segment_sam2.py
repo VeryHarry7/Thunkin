@@ -129,3 +129,14 @@ def test_sam2_corrective_clicks_after_one_click(sam2, tmp_path):
     assert sam2.last_expansion["frame"] == p  # only the first prompted frame was expanded
     assert first[t][hy, hx] == 255 and masks[t][hy, hx] == 0
     assert all(np.array_equal(first[i], masks[i]) for i in range(p, p + 4))  # owned by p
+
+
+def test_sam2_never_expands_shadow_clicks(sam2):
+    """A shadow lies on a larger surface: on F04 the largest plausible candidate for the shadow
+    click was the floor (shadow IoU 0.013), so shadow clicks are passed through unchanged."""
+    from thunkin.segment import get
+
+    shadow = get("sam2", device=DEVICE, download=False, target="shadow")
+    frame = np.zeros((48, 64, 3), np.uint8)
+    assert shadow.expand(frame, [PointPrompt(0, 10, 10, 1)]) is None
+    assert shadow._image_model is None

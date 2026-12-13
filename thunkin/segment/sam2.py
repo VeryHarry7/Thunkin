@@ -23,8 +23,10 @@ asks the image model for its three candidate masks and keeps the largest plausib
 - "mask" (default): the chosen candidate is the session's mask prompt on that frame;
 - "box": the click (and any negative clicks) plus the candidate's padded bounding box;
 - "off": the clicks alone, as in WP-03.
-Several positive clicks, and every later (corrective) prompted frame, are passed as clicks
-unchanged. The choice is kept in `last_expansion` for the stage log.
+Several positive clicks, every later (corrective) prompted frame, and shadow clicks
+(`target="shadow"`) are passed as clicks unchanged: a shadow lies on a larger surface, and the
+largest plausible candidate for a shadow click on F04 was the floor (shadow IoU 0.013).
+The choice is kept in `last_expansion` for the stage log.
 
 Prompts and masks are in full-resolution pixel coordinates: the processor rescales the clicks
 to the model's 1024x1024 input and the masks back to the frame size.
@@ -136,8 +138,8 @@ class Sam2Segmenter:
     variant:     "tiny" (default, fastest on CPU) or "small".
     download:    fetch the pinned weights if they are not cached (never in tests).
     threshold:   mask logit threshold (0.0 = probability 0.5).
-    target:      accepted for interface parity with colorkey ("object", "occluder", "shadow");
-                 SAM 2 treats them all the same way.
+    target:      "object", "occluder" or "shadow" (interface parity with colorkey). SAM 2
+                 segments them the same way, except that shadows are never expanded.
     one_click:   "mask" (default), "box" or "off": how a lone positive click on the first
                  prompted frame is expanded to the whole character (module docstring).
     max_area_frac, max_border_frac, min_main_frac: plausibility limits for the expansion
@@ -188,7 +190,7 @@ class Sam2Segmenter:
         self._processor = Sam2VideoProcessor.from_pretrained(path)
         self._model = Sam2VideoModel.from_pretrained(path).to(device, dtype=self._dtype).eval()
         self._image_model: Any = None
-        if one_click != "off":  # same checkpoint; the image head gives all three candidates
+        if one_click != "off" and target != "shadow":  # same checkpoint, image head: 3 candidates
             self._image_processor = Sam2Processor.from_pretrained(path)
             self._image_model = Sam2Model.from_pretrained(path).to(device, dtype=self._dtype).eval()
 
@@ -232,7 +234,7 @@ class Sam2Segmenter:
     def expand(self, frame: np.ndarray, clicks: Sequence[PointPrompt]) -> np.ndarray | None:
         """The chosen whole-character candidate for a one-click frame, or None when expansion
         is off or does not apply. Records the decision in `last_expansion`."""
-        if self.one_click == "off" or not wants_expansion(clicks):
+        if self.one_click == "off" or self.target == "shadow" or not wants_expansion(clicks):
             return None
         masks, scores = self.candidates(frame, clicks)
         idx, infos, found = choose_candidate(masks, scores, clicks, self.limits)
