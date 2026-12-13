@@ -112,7 +112,13 @@ def build_parts(
             hull = cv2.convexHull(pts.astype(np.float32)).astype(np.int32)
             poly = np.zeros((h, w), np.uint8)
             cv2.fillConvexPoly(poly, hull, 1)
-            poly = cv2.dilate(poly, np.ones((11, 11), np.uint8))
+            rad = 5
+            if len(joints) < 3:  # a thin sliver of points: grow to the body's half-width
+                cx, cy = pts.mean(0)
+                rad = int(
+                    np.clip(dt[int(np.clip(cy, 0, h - 1)), int(np.clip(cx, 0, w - 1))], 5, 20)
+                )
+            poly = cv2.dilate(poly, np.ones((2 * rad + 1, 2 * rad + 1), np.uint8))
             torso_poly = (poly > 0) & keep
             continue
         a, b = pts[0], pts[-1]

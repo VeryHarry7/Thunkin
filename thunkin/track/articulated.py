@@ -377,6 +377,13 @@ class ArticulatedTracker(SeededTracker):
     ) -> dict[int, dict[str, XYC]]:
         names = list(points)
         out: dict[int, dict[str, XYC]] = {seed_frame: {n: (*points[n], 1.0) for n in names}}
+        # a leg placed without its knee gets a virtual knee halfway, so that it can still bend
+        points = dict(points)
+        for side in ("l", "r"):
+            hip, knee, ankle = f"{side}_hip", f"{side}_knee", f"{side}_ankle"
+            if hip in points and ankle in points and knee not in points:
+                a, b = np.array(points[hip]), np.array(points[ankle])
+                points[knee] = tuple((a + b) / 2.0)  # type: ignore[assignment]
         seed_img, _, seed_c = self._frame(frames, mask, seed_frame)
         seed_u8 = edge_enhance(
             frames.get(seed_frame),
@@ -386,8 +393,8 @@ class ArticulatedTracker(SeededTracker):
         parts = build_parts(points, seed_u8, mask[seed_frame] if mask is not None else None)
         data = self._part_data(parts, seed_img, seed_c)
         for order in (range(seed_frame + 1, last + 1), range(seed_frame - 1, first - 1, -1)):
-            self._walk(frames, mask, points, names, parts, data, list(order), out)
-        return out
+            self._walk(frames, mask, points, list(points), parts, data, list(order), out)
+        return {t: {n: v for n, v in pts.items() if n in names} for t, pts in out.items()}
 
     def _part_data(
         self, parts: list[Part], seed_img: np.ndarray, seed_c: np.ndarray
