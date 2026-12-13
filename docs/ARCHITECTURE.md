@@ -82,7 +82,8 @@ Rules:
 - Frame files are always named by the **global** frame index (zero-based, zero-padded to 6 digits), even inside a shot. No stage renumbers frames.
 - Masks are single-channel 8-bit PNG, strictly 0 or 255. Soft mattes are stored separately as `*_alpha` directories if a stage produces them; the hard mask is always present.
 - RGBA layers under `layers/` are cropped to the bounding box for storage; `index.json` holds `{frame: [x0, y0, w, h]}`. Layers under `transformed/` are full-frame canvases so the compositor does no bookkeeping.
-- A stage that cannot produce a frame (e.g. character absent) writes an all-zero mask / fully transparent layer rather than skipping the file. Every frame of a shot always has every file.
+- A stage that cannot produce a frame (e.g. character absent) writes an all-zero mask / fully transparent layer rather than skipping the file. Every frame of a shot always has every file. An empty cropped layer is stored as a 1×1 transparent PNG with the `index.json` entry `[0, 0, 1, 1]`.
+- All reads and writes of contract paths go through `thunkin.io.project.Project` (path helpers, `write_masks`/`read_masks`, `write_layers`/`read_layer`, `write_frames`/`read_frames`, `write_doc`/`read_doc`, `add_shot`, `frames(shot_id) -> FrameSource`). Stages do not build contract paths by hand. `Project` validates shapes, dtypes and mask values on write and uses atomic directory replacement, so a crashed stage leaves the previous output intact.
 - Stages may cache in `logs/` or a `cache/` subdirectory; nothing under `cache/` is a contract.
 
 ## 3. JSON schemas

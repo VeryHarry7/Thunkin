@@ -11,8 +11,9 @@ Make the whole Phase 1 pipeline usable from one command and prove it on the fixt
 3. First-run message with the licensing stance (PRD §9), shown once and recorded in `$THUNKIN_CACHE/first_run`.
 4. `thunkin status <project>`: which stages are done per shot/char/edit, with timings.
 5. `tests/integration/test_e2e.py`: full `run` on F01 (scale 0.5 and 1.6), F03, F04, F05 (`point` anchor), F08 (`--shot all` with one click per shot) with CPU backends; asserts the full metric set and total wall time ≤ the budget.
-6. `scripts/real_clip_eval.sh`: takes a directory of local clips and a clicks file, runs the pipeline, writes comparison renders and a report skeleton for the lead to fill in with 1–5 ratings (`docs/evaluation-log.md` entry format from WP-12).
-7. `docs/USER_GUIDE.md`: a short walkthrough with the fixture clip as the example, including how to fix a bad mask with corrective clicks and when to use each anchor mode.
+6. Enforce the PRD §6.1 input rules in `thunkin init` / `run`: refuse clips over 60 s with a clear message, downscale inputs above 1920×1080 with a warning, accept a directory of PNG frames plus `--fps`. (Deferred from WP-00.)
+7. `scripts/real_clip_eval.sh`: takes a directory of local clips and a clicks file, runs the pipeline, writes comparison renders and a report skeleton for the lead to fill in with 1–5 ratings (`docs/evaluation-log.md` entry format from WP-12).
+8. `docs/USER_GUIDE.md`: a short walkthrough with the fixture clip as the example, including how to fix a bad mask with corrective clicks and when to use each anchor mode.
 
 ## Acceptance
 - E2E test passes within the time budget on CI.
