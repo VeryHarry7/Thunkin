@@ -44,6 +44,7 @@ Wave 2 is the big parallel opportunity: three agents at once. WP-03 is the riski
 | 01 | Synthetic fixture generator (with ground truth) | 0 | M | Low | No |
 | 02 | Shot detection | 1 | S | Low | No |
 | 03 | Character segmentation + tracking (click prompts, shadow, occluders) | 1 | L | **High** | Optional |
+| 03b | Real segmentation backend from one click; measured on fixtures (blocks M1) | 1 | M | **High** | Optional |
 | 04 | Clean plate (multi-frame reconstruction + inpainting fallback) | 1 | L | Medium | Optional |
 | 05 | Scale transform with anchor modes and temporal smoothing | 1 | M | Medium | No |
 | 06 | Compositor, feathering, occluder re-layering, render + provenance | 1 | M | Low | No |
