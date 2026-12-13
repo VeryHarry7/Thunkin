@@ -56,6 +56,43 @@ def init(
     )
 
 
+shots_app = typer.Typer(help="Shot detection.", no_args_is_help=True)
+app.add_typer(shots_app, name="shots")
+
+
+@shots_app.command("detect")
+def shots_detect(
+    project: Annotated[Path, typer.Argument(help="Project directory created by `thunkin init`.")],
+    backend: Annotated[str, typer.Option(help="Shot detector backend.")] = "histogram",
+    min_shot_frames: Annotated[int, typer.Option(help="Minimum shot length in frames.")] = 12,
+    override: Annotated[
+        str | None,
+        typer.Option(help="Comma-separated shot start frames, e.g. 0,96,200; skips detection."),
+    ] = None,
+    force: Annotated[
+        bool, typer.Option(help="Delete existing shots even if they have downstream data.")
+    ] = False,
+) -> None:
+    """Split the source into shots and write shots/<id>/shot.json for each."""
+    from thunkin.shots.run import detect_shots
+
+    try:
+        proj = Project.open(project)
+        spans = detect_shots(
+            proj,
+            backend=backend,
+            min_shot_frames=min_shot_frames,
+            override=override,
+            force=force,
+        )
+    except ThunkinError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"{len(spans)} shot(s):")
+    for s in spans:
+        typer.echo(f"  {s.shot_id}: frames {s.start_frame}-{s.end_frame}")
+
+
 def _stub(name: str, help_text: str) -> None:
     def command() -> None:
         typer.echo("not implemented in this build", err=True)
@@ -66,7 +103,6 @@ def _stub(name: str, help_text: str) -> None:
 
 
 for _name, _help in [
-    ("shots", "Detect shots in a project (not implemented in this build)."),
     ("segment", "Track a clicked character through a shot (not implemented in this build)."),
     ("plate", "Build the clean background plate (not implemented in this build)."),
     ("track", "Track control points for proportion edits (not implemented in this build)."),
