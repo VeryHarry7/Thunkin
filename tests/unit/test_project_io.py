@@ -332,10 +332,7 @@ def test_cli_init_and_stubs(tiny_video, tmp_path):
     again = runner.invoke(app, ["init", str(tiny_video), str(tmp_path / "proj")])
     assert again.exit_code == 1 and "not empty" in again.output
     for cmd in (
-        "track",
-        "composite",
         "cleanup",
-        "render",
         "run",
     ):
         res = runner.invoke(app, [cmd])

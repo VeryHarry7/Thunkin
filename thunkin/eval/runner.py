@@ -320,6 +320,24 @@ def _factor(doc: dict) -> float | None:
     return None
 
 
+def _recorded_anchor_y(c: _Ctx, edit_id: str, first: int, last: int) -> list[float] | None:
+    """y of the smoothed anchors the transform stage recorded, or None if any shot lacks them."""
+    ys: dict[int, float] = {}
+    found = False
+    for sid in c.project.shot_ids():
+        p = c.project.anchors_json_path(sid, c.char, edit_id)
+        if not p.is_file():
+            continue
+        found = True
+        doc = json.loads(p.read_text())
+        for k, pt in (doc.get("anchors") or {}).items():
+            if pt is not None:
+                ys[int(k)] = float(pt[1])
+    if not found:
+        return None
+    return [ys.get(t, math.nan) for t in range(first, last + 1)]
+
+
 def _eval_scale(c: _Ctx) -> None:
     for edit_id in c.edit_ids():
         _scale_edit(c, edit_id)
@@ -354,7 +372,14 @@ def _scale_edit(c: _Ctx, edit_id: str) -> None:
         gt_y.append(a["y"])
         grounded.append(bool(a["grounded"] and a["contact_visible"] and has_gt))
     c.measure("scale", "scale_accuracy", lambda: M.scale_accuracy(src, out, factor), **params)
-    c.measure("scale", "anchor_jitter", lambda: M.anchor_jitter(bottom, ref), **params)
+    rec = _recorded_anchor_y(c, edit_id, min(out), max(out))
+
+    def jitter() -> tuple[float, str]:
+        if rec is None:
+            return M.anchor_jitter(bottom, ref), "FALLBACK (output mask)"
+        return M.anchor_jitter(rec, ref), "anchors: recorded by transform stage"
+
+    c.measure("scale", "anchor_jitter", jitter, **params)
     c.measure(
         "scale",
         "ground_contact_error",

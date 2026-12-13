@@ -5,7 +5,8 @@ Reads (via `Project`): source frames, `masks/character` (and `masks/shadow` if p
 Writes:
 - `layers/character`, `layers/shadow` (cropped RGBA + index.json; contract),
 - `edits/<edit_id>/transformed/{character,shadow}/%06d.png` (full-frame RGBA; contract),
-- `edits/<edit_id>/cache/anchors.json` (raw and smoothed anchor per frame; not a contract),
+- `edits/<edit_id>/cache/anchors.json` (`mode`, `anchors` = smoothed anchors used by global
+  frame; also raw per frame; not a contract; `anchor_jitter` is measured on it),
 - `logs/transform.json` via `StageLog`.
 """
 
@@ -164,9 +165,7 @@ def run_transform(project: Project, shot: str, char: str, edit_id: str) -> Trans
         project.write_full_layers(shot, char, edit_id, out_char, kind="character")
         project.write_full_layers(shot, char, edit_id, out_shadow, kind="shadow")
         anchors_doc = track.to_json()
-        atomic_write_json(
-            project.edit_dir(shot, char, edit_id) / "cache" / "anchors.json", anchors_doc
-        )
+        atomic_write_json(project.anchors_json_path(shot, char, edit_id), anchors_doc)
     for w in warnings:
         slog.warn(w)
     stats = {

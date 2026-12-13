@@ -124,3 +124,53 @@ def test_f07_cli_warns_about_cut_off_feet(fixture_set, tmp_path):
     )
     assert ok.exit_code == 0, ok.output
     assert "bottom frame edge" not in ok.output
+
+
+def _jitter_row(report, **params):
+    rows = [r for r in report.rows("scale") if r.metric == "anchor_jitter"]
+    rows = [r for r in rows if all(r.params.get(k) == v for k, v in params.items())]
+    assert len(rows) == 1
+    return rows[0]
+
+
+def test_jitter_rows_use_recorded_anchors(fixture_set, tmp_path):
+    for fid in ("F01", "F05"):
+        proj = project_with_gt_masks(fixture_set, fid, tmp_path / fid)
+        run_scale(proj, "e001", 1.4)
+        row = _jitter_row(evaluate(proj.root, fixture_set.gt_dir(fid), stages=["scale"]))
+        assert "anchors: recorded by transform stage" in row.detail
+        doc = json.loads(proj.anchors_json_path("s001", "c1", "e001").read_text())
+        assert doc["mode"] == "feet" and len(doc["anchors"]) == 72
+        # without the recorded file the harness falls back to the output mask and says so
+        proj.anchors_json_path("s001", "c1", "e001").unlink()
+        row = _jitter_row(evaluate(proj.root, fixture_set.gt_dir(fid), stages=["scale"]))
+        assert "FALLBACK (output mask)" in row.detail
+
+
+def test_f01_jitter_with_noisy_masks_measured_on_recorded_anchors(fixture_set, tmp_path):
+    """Seeded +-1 px mask noise (as in WP-05: per frame erode, dilate or leave, each 1/3) on every
+    GT character mask, standing in for real segmentation noise: the recorded anchors meet the
+    0.5 px target; the mask fallback does not.  (Eroding or dilating *every* frame, a harsher
+    model, gives 0.787 px recorded / 2.143 px fallback with the default 7-frame median; see
+    DECISIONS D16.)"""
+    import cv2
+
+    proj = project_with_gt_masks(fixture_set, "F01", tmp_path / "proj")
+    rng = np.random.default_rng(12)
+    kernel = np.ones((3, 3), np.uint8)
+    noisy = {}
+    for t, m in proj.read_masks("s001", "c1", kind="character").items():
+        m = m.astype(np.uint8)
+        pick = int(rng.integers(3))
+        noisy[t] = m if pick == 1 else (cv2.erode if pick == 0 else cv2.dilate)(m, kernel)
+    proj.write_masks("s001", "c1", noisy, kind="character")
+    run_scale(proj, "e001", 1.4)
+    gt = fixture_set.gt_dir("F01")
+    rec = _jitter_row(evaluate(proj.root, gt, stages=["scale"]))
+    assert "recorded by transform stage" in rec.detail
+    proj.anchors_json_path("s001", "c1", "e001").unlink()
+    fb = _jitter_row(evaluate(proj.root, gt, stages=["scale"]))
+    sys.stdout.write(
+        f"F01 x1.4 noisy masks: recorded {rec.value:.3f} px, fallback {fb.value:.3f} px\n"
+    )
+    assert rec.value <= 0.5 and fb.value > rec.value

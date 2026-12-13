@@ -26,7 +26,7 @@ does not implement.
 
 Outputs: `layers/{character,shadow}` (cropped), `edits/<edit>/transformed/{character,shadow}`
 (full-frame RGBA, every frame of the shot, fully transparent where the character is absent),
-`edits/<edit>/cache/anchors.json` (raw and smoothed anchor per frame; not a contract) and
+`edits/<edit>/cache/anchors.json` (`mode`, `anchors`: the smoothed anchors used, `{frame: [x, y] | null}` by global frame index, plus raw and smoothed per frame; not a contract; the eval harness measures `anchor_jitter` on it) and
 `logs/transform.json` (timings, warnings, counts of clamped / interpolated / held / clipped frames).
 Masks are read only through `Project.read_masks`; shadow masks are optional (without them the
 shadow layers are transparent).
