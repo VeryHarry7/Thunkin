@@ -235,7 +235,7 @@ def test_f03_hidden_points_are_not_trusted_and_long_gaps_are_logged(f03):
             n,
             marks=pytest.mark.xfail(
                 strict=True,
-                reason="known gap: only the hand tip of the arm is visible for about 11 frames after "
+                reason="known gap: only the hand tip of the arm shows for about 11 frames after "
                 "the occlusion; the arm cannot be fitted from that and the point stays "
                 "interpolated until the arm re-emerges (README, Known limitations)",
             ),
