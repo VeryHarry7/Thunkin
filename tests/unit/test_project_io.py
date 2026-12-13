@@ -334,9 +334,7 @@ def test_cli_init_and_stubs(tiny_video, tmp_path):
     for cmd in (
         "segment",
         "track",
-        "composite",
         "cleanup",
-        "render",
         "run",
     ):
         res = runner.invoke(app, [cmd])
