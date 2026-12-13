@@ -396,6 +396,54 @@ class Project:
             for i in range(span.start_frame, span.end_frame + 1)
         }
 
+    def write_full_layers(
+        self,
+        shot_id: str,
+        char_id: str,
+        edit_id: str,
+        layers: dict[int, Layer],
+        *,
+        kind: str = "character",
+    ) -> None:
+        """Atomically write full-frame RGBA layers to `edits/<edit_id>/transformed/<kind>/`.
+
+        Unlike `write_layers` nothing is cropped: every file is a width x height RGBA canvas, so
+        the compositor does no bookkeeping (ARCHITECTURE section 2). Every frame of the shot is
+        required; an absent character is a fully transparent canvas.
+        """
+        span = self.shot(shot_id)
+        directory = self.transformed_dir(shot_id, char_id, edit_id, kind)
+        self._check_coverage(span, set(layers), str(directory))
+        with atomic_dir(directory) as tmp:
+            for i, arr in layers.items():
+                if arr.dtype != np.uint8 or arr.shape != (self.height, self.width, 4):
+                    raise ContractError(
+                        f"layer {i}: expected uint8 {(self.height, self.width, 4)}, "
+                        f"got {arr.dtype} {arr.shape}"
+                    )
+                Image.fromarray(arr, "RGBA").save(tmp / frame_name(i))
+
+    def read_full_layers(
+        self, shot_id: str, char_id: str, edit_id: str, *, kind: str = "character"
+    ) -> dict[int, Layer]:
+        """Read the full-frame RGBA layers written by `write_full_layers`, one per shot frame."""
+        span = self.shot(shot_id)
+        directory = self.transformed_dir(shot_id, char_id, edit_id, kind)
+        out: dict[int, Layer] = {}
+        for i in range(span.start_frame, span.end_frame + 1):
+            path = directory / frame_name(i)
+            if not path.is_file():
+                raise ContractError(f"missing transformed layer file: {path}")
+            with Image.open(path) as im:
+                arr = np.array(im.convert("RGBA"), dtype=np.uint8)
+            if arr.shape != (self.height, self.width, 4):
+                raise ContractError(
+                    f"{path}: transformed layer must be {self.width}x{self.height} RGBA, "
+                    f"got {arr.shape}"
+                )
+            out[i] = arr
+        return out
+
     def remove(self) -> None:
         """Delete the whole project directory."""
         shutil.rmtree(self.root)
