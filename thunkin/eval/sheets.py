@@ -28,9 +28,10 @@ def _fit(img: np.ndarray, interpolation: int = cv2.INTER_AREA) -> np.ndarray:
 
 
 def _label(img: np.ndarray, text: str, scale: float = 0.45) -> np.ndarray:
-    cv2.putText(img, text, (6, 16), cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 0, 0), 3, cv2.LINE_AA)
+    (w, h), base = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, 1)
+    cv2.rectangle(img, (0, 0), (w + 12, h + base + 8), (0, 0, 0), -1)
     cv2.putText(
-        img, text, (6, 16), cv2.FONT_HERSHEY_SIMPLEX, scale, (255, 255, 255), 1, cv2.LINE_AA
+        img, text, (6, h + 4), cv2.FONT_HERSHEY_SIMPLEX, scale, (255, 255, 255), 1, cv2.LINE_AA
     )
     return img
 
