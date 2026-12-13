@@ -56,6 +56,36 @@ def init(
     )
 
 
+fixtures_app = typer.Typer(
+    help="Synthetic test clips with exact ground truth.", no_args_is_help=True
+)
+app.add_typer(fixtures_app, name="fixtures")
+
+
+@fixtures_app.command("generate")
+def fixtures_generate(
+    out: Annotated[Path, typer.Option("--out", help="Directory to write the fixtures into.")],
+    only: Annotated[
+        str | None, typer.Option("--only", help="Comma-separated ids or names, e.g. F01,F03.")
+    ] = None,
+    seed: Annotated[int, typer.Option(help="Seed; the same seed gives identical fixtures.")] = 0,
+    jobs: Annotated[
+        int | None, typer.Option(help="Parallel processes (default: min(4, CPU count)).")
+    ] = None,
+) -> None:
+    """Generate synthetic fixture clips: a project directory plus a gt/ folder for each."""
+    from thunkin.fixtures.export import generate
+
+    try:
+        fs = generate(out, only, seed, jobs=jobs)
+    except ThunkinError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    for fid in fs.ids:
+        typer.echo(f"{fs.dir(fid)}  ({fs.per_fixture_seconds[fid]:.1f} s)")
+    typer.echo(f"generated {len(fs.ids)} fixtures in {fs.seconds:.1f} s")
+
+
 def _stub(name: str, help_text: str) -> None:
     def command() -> None:
         typer.echo("not implemented in this build", err=True)
