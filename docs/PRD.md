@@ -1,6 +1,6 @@
 # Thunkin — Product Requirements Document
 
-Status: v1.0, planning phase complete. Owner: project lead (human). Last revised 2026-12-13.
+Status: v1.1 — end goal revised to prompt-driven character regeneration (see §2 and DECISIONS D20–D22). Owner: project lead (human). Last revised 2026-12-13.
 
 ## 1. Problem
 
@@ -8,11 +8,14 @@ People who make or work with animation often want a version of an existing clip 
 
 ## 2. Goals
 
-1. A user can select a character in an animated clip with a single click and change its **size** (uniform scale) with the result looking plausible: the character stands on the ground, the background behind it is intact, and objects that were in front of it remain in front.
-2. A user can change the character's **proportions** (leg length, torso length, head size, shoulder width, limb thickness) with sliders, keeping the original art style and motion.
-3. A user can **redesign** the character's body (body type, gender presentation) from a prompt or reference image, with the result following the original motion and staying consistent across the shot. (Phase 4; quality target lower than goals 1–2.)
-4. The pipeline is **modular**: every stage (segmentation, inpainting, transform, cleanup) is a swappable backend behind a fixed interface, so models can be replaced as better ones appear without rewriting the rest.
-5. Phases 0–2 **run on CPU** for short clips, so development, CI and the core product do not depend on a GPU.
+**End goal:** a user uploads a clip, selects a character, types a change in plain language ("age this character by 30 years", "make them more muscular"), sees a preview of the changed character on one frame, approves it, and gets the whole clip back with the character regenerated to match, following the original motion, with the background and everything else untouched.
+
+1. A user can select a character in an animated clip with a single click, and the tool lifts it cleanly: tracked mask, clean background plate, occluders kept in front. (Built in Phase 1; the size change below is the first edit that exercises it.)
+2. A user can change the character's **size** (uniform scale) with plausible results. (Phase 1, built.)
+3. A user can **regenerate the character from a prompt** — age, build, and similar changes to the character model — approving one preview frame before the change is applied to the whole shot. The result must follow the original motion and stay consistent across the shot. (Phase 3, the main goal.)
+4. Generation runs on a **cloud GPU**; everything else runs locally on CPU. The remote backend sits behind the same backend interface as every other stage, so providers and models can be swapped.
+5. The pipeline is **modular**: every stage is a swappable backend behind a fixed interface.
+6. Non-generative stages **run on CPU**, so development and CI never need a GPU or spend money.
 
 ## 3. Non-goals (v1)
 
@@ -22,7 +25,9 @@ People who make or work with animation often want a version of an existing clip 
 - Audio. Passed through untouched.
 - Real-time preview. Jobs are batch; a low-resolution preview mode is acceptable.
 - A hosted multi-tenant web service. v1 is a local CLI + Python API. A thin web UI is a stretch goal and is specified separately in WP-13.
-- Clothing recolor, accessories, character swap. Out of scope for this PRD (covered by the earlier feasibility discussion; may be added later on the same pipeline).
+- Slider-based proportion editing. Dropped in favour of prompted regeneration (DECISIONS D20).
+- Clothing recolor, accessories, character swap. Not in scope now; swap and outfit changes would reuse the Phase 3 regeneration step and may be added later.
+- Combining several unrelated changes in one prompt is not required for v1; a prompt describes one change to one character.
 
 ## 4. Users
 
@@ -40,10 +45,10 @@ People who make or work with animation often want a version of an existing clip 
 | U4 | As a user, I can add a second click to include the character's shadow, or exclude a part that was wrongly included. | 1 |
 | U5 | As a user, I can mark an object that passes in front of the character so it stays in front after the edit. | 1 |
 | U6 | As a user, I can apply the same edit to every shot the character appears in by clicking the character once per shot. | 1 |
-| U7 | As a user, I place a handful of control points (head, shoulders, hips, knees, feet) on one frame, the tool tracks them, and I adjust proportion sliders. | 2 |
-| U8 | As a user, I can preview the edit at low resolution before rendering the full clip. | 2 |
-| U9 | As a user, I can run a cleanup pass that fixes line weight and seams without changing anything outside the edited area. | 3 |
-| U10 | As a user, I describe or show a redesigned body, approve a redesigned keyframe, and get the whole shot regenerated to match. | 4 |
+| U7 | As a user, I type a change to the selected character ("age by 30 years", "make them more muscular") and see a preview of that change on one frame within a few minutes. | 3 |
+| U8 | As a user, I can regenerate the preview with a revised prompt or a different seed until I'm happy, then approve it. | 3 |
+| U9 | As a user, after approving the preview I get the whole shot (or every shot the character appears in) regenerated to match, following the original motion, with everything outside the character untouched. | 3 |
+| U10 | As a user, I see an estimate of the cloud cost and time before a full-shot job starts, and results I've already paid for are reused if I re-run. | 3 |
 
 ## 6. Functional requirements
 
@@ -69,8 +74,8 @@ People who make or work with animation often want a version of an existing clip 
 
 ### 6.5 Transforms
 - **Scale** (Phase 1): uniform factor in [0.25, 3.0]. Anchor modes: `feet` (default; the lowest point of the mask, smoothed over time), `centroid`, `point` (user-supplied, tracked). The anchor is temporally smoothed so the character does not jitter.
-- **Proportion warp** (Phase 2): sliders for leg length, torso length, head size, shoulder width, arm length, limb thickness, each in a documented range, applied as a smooth mesh warp driven by tracked control points.
-- **Redesign** (Phase 4): regeneration of the character layer from an approved reference keyframe, guided by the original motion.
+- **Proportion warp**: dropped (DECISIONS D20).
+- **Prompted regeneration** (Phase 3): a plain-language prompt produces a reference frame of the changed character; once approved, every frame's character layer is regenerated on a cloud GPU, conditioned on the reference (appearance) and on the original frame's motion (mask, line art and/or WP-09 skeleton). The output is an RGBA layer per frame, composited by the existing compositor. Silhouettes may change (an older character may stoop; a muscular one is wider); the plate already covers the original silhouette, so a smaller new silhouette reveals clean background, and a larger one simply covers more.
 - All transforms operate on the character layer only and must leave pixels outside the composited region bit-identical to the input.
 
 ### 6.6 Compositing
@@ -111,20 +116,21 @@ Qualitative gate: a human reviewer watches each real-clip result at full speed a
 
 ## 9. Legal, safety and policy requirements
 
-- **Licensing stance:** the tool is positioned and documented as a tool for editing content the user has rights to. The README and CLI first-run message state this. The tool does not download content from the internet.
-- **Minors and sexual content:** body-change tools will be used to attempt sexualized edits, including of characters who are children. Phases 3–4 (generative) must include: a prompt filter that refuses sexual content and refuses body edits that sexualize, and an output classifier on the generated character layer. Phases 1–2 do not generate new content and need no filter, but the proportion slider ranges are bounded (see WP-08) and documented as a deliberate choice.
-- **Provenance:** output files carry a metadata tag (container-level) marking them as edited by Thunkin. Stripping it is not prevented; it is a good-faith signal.
-- These requirements are not optional and are part of the Phase 3 definition of done.
+The tool is for **private use** by the project lead (not deployed publicly). Accordingly (DECISIONS D21):
+- **Licensing stance:** documented as a tool for editing content the user has rights to (README, first-run message). Built.
+- **Provenance:** output files carry a container-level "edited with thunkin" tag. Built.
+- **Minimal prompt guard (required now):** the generative step refuses prompts that explicitly request sexual content or nudity. A small rule list, no classifier; it must not affect ordinary prompts such as aging or build changes.
+- **Full safety layer (deferred):** the fuller prompt filter (sexualizing body edits, minors), the output classifier on generated frames, and refusal UX are deferred, and become a hard requirement **before the tool is shared with anyone else or deployed**. Tracked as WP-15.
+- Cloud providers' own content policies apply to generation regardless.
 
 ## 10. Milestones
 
 | Milestone | Definition |
 |---|---|
-| M0 — Foundation | WP-00, WP-01, WP-02 merged. `thunkin` installs, fixtures generate, eval harness runs and reports. |
-| M1 — Size change | WP-03 through WP-07 merged. End-to-end scale edit passes Phase 1 targets on fixtures and median ≥ 3 on real clips. |
-| M2 — Proportions | WP-08, WP-09 merged. Proportion sliders work on fixtures and on at least two real clips. |
-| M3 — Cleanup | WP-10 merged with a GPU backend and the safety filters from §9. |
-| M4 — Redesign | WP-11 merged. Redesign works on fixtures; real-clip quality documented honestly, no target. |
+| M0 — Foundation | WP-00, WP-01, WP-02, WP-12 merged. Done. |
+| M1 — Lift and size change | WP-03, WP-03b, WP-04–WP-07 merged. End-to-end scale edit passes Phase 1 targets on fixtures, and median ≥ 3 on real clips **with the `sam2` backend** (D17). Proves selection, plate and compositing on real footage. |
+| M2 — Remote generation works | WP-10 merged: a cloud GPU job round-trips character frames through the remote backend, with caching and cost reporting, verified with a real provider on a short clip. |
+| M3 — Prompted regeneration | WP-11 merged: "age by N years" and "more muscular" produce an approved preview frame and a full regenerated shot on real clips. Quality rated by the lead; no hard target. |
 
 ## 11. Risks
 
@@ -135,8 +141,10 @@ Qualitative gate: a human reviewer watches each real-clip result at full speed a
 | Feet anchor is wrong when the character jumps or is cut off by the frame edge | High | Medium | Anchor modes + temporal smoothing + user-tracked anchor point. Document that jumping shots need the `point` anchor. |
 | Point tracking loses control points under occlusion | Medium | Medium | Interpolate through short gaps; allow re-placement on any frame; fall back to the previous good frame. |
 | Generative stages drift off-style | High | Medium | Low-strength passes restricted to the edited region; per-style adapters; honest quality reporting rather than a hard target. |
-| Misuse for sexualized edits of minors | Certain to be attempted | Severe | §9 filters as a hard requirement for any generative stage. |
-| Workers over-build Phase 4 before Phase 1 is solid | Medium | High | Dependency graph in `WORK_BREAKDOWN.md`; Phase 3–4 packages are blocked until M1 is signed off. |
+| Misuse for sexualized edits of minors | Low while private; high if shared | Severe | Minimal prompt guard now; full layer (WP-15) required before sharing or deployment (§9). |
+| Face/identity drift when aging across frames | High | High | Approve one reference frame first; condition every frame on it; measure identity consistency and motion fidelity (WP-11). |
+| Cloud GPU cost or provider lock-in | Medium | Medium | Provider-agnostic remote interface, result caching, per-job cost estimate and cap (WP-10). |
+| Workers over-build generation before selection is solid | Medium | High | WP-11 needs M1; WP-10 may start earlier because it is infrastructure only. |
 
 ## 12. Open questions
 
