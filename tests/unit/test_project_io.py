@@ -333,7 +333,6 @@ def test_cli_init_and_stubs(tiny_video, tmp_path):
     assert again.exit_code == 1 and "not empty" in again.output
     for cmd in (
         "segment",
-        "track",
         "cleanup",
         "run",
     ):

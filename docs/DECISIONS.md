@@ -46,6 +46,9 @@ Reason: smaller surface, simpler testing. Revisit if third parties want to add b
 ### D14. Specific model choices are made inside each work package, not here
 The planning phase names candidate families (SAM-2-class video segmentation, CoTracker-class point tracking, flow- or diffusion-based video inpainting with a commercial-use license (note: ProPainter itself is non-commercial), masked video diffusion for cleanup) but models change quickly. Each worker surveys current options, picks one CPU-capable and one best-quality backend, and justifies the choice in the subpackage README with measured numbers on the fixtures. The lead may veto on license grounds: **only models with licenses permitting commercial use are acceptable**; note the license in the README.
 
+### D16. `anchor_jitter` is measured on the anchors the transform stage recorded
+The transform stage writes the smoothed anchors it scaled about to `shots/<s>/characters/<c>/edits/<edit_id>/cache/anchors.json` (`{"mode", "anchors": {"<frame>": [x, y] | null}}`, global frame keys, plus the raw/smoothed per-frame detail already there; not a contract). When present, the harness measures `anchor_jitter` on the y of those anchors against the unchanged GT reference (`anchor.y − lift_px` where contact is visible) and notes "anchors: recorded by transform stage"; otherwise it keeps the output-mask computation and marks the row "FALLBACK (output mask)". The metric formula and the 0.5 px target are unchanged. Reason: the old reading measured mask-edge noise × scale factor, not anchor steadiness (WP-05: 1.22-1.61 px with steady anchors). Measured (F01, x1.4, seeded +-1 px mask noise, per frame erode / dilate / leave 1/3 each, default 7-frame median): 0.459 px on recorded anchors vs 1.579 px by the mask fallback. With the harsher model (every frame eroded or dilated), 0.787 px recorded (above 0.5) vs 2.143 px fallback: a 7-frame median cannot fully absorb +-1 px steps on every frame, so extreme segmentation noise still needs WP-03 mask stability or a longer `smoothing_frames`. Noiseless GT masks: F01 and F05 rows pass on recorded anchors.
+
 ## Open
 
 ### O1. Web UI framework (WP-13)
@@ -69,8 +72,11 @@ Each WP records the license of each backend. If a strong candidate has a non-com
 ### O7. Plate evaluation cannot see a ghost outline outside the hole
 `plate_psnr` and `plate_temporal_flicker` are computed inside the hole, so a too-small `margin_px` that leaves anti-aliased outline pixels in the plate scores perfectly. WP-04 showed this at margin 0 on F01. Proposed fix: add a `plate_outside_hole_residual` metric (mean abs diff between plate and `gt/background` in a 4 px band outside the recorded hole; target ≤ 1.0 on F01/F06) to the harness. Owner: WP-07 or a small WP-12 follow-up. Until then, reviewers look at the plate contact sheets.
 
-### O8. `anchor_jitter` measures mask-edge noise, not anchor steadiness
-The harness reads the bottom row of the *output* mask, so with real (noisy) segmentation it measures mask-edge noise × scale factor. WP-05 measured 1.22–1.61 px on F01 ×1.4 with simulated 1 px mask noise, against a 0.5 px target, while its anchors were steady. Proposed fix (WP-12 follow-up, before WP-07's real-mask e2e run): the transform stage writes the anchors it used to `edits/<edit_id>/cache/anchors.json`, and the harness measures jitter on those when present. Decide before M1.
-
 ### O9. `point` anchor is a fixed, untracked point
 It scales a travelling character's whole path about one spot (F05 ×2.0: 18.95 px contact error) and is wrong in pans. Proposed: an anchor mode that fixes only the ground row and lets x follow the feet. Candidate for WP-07 or a WP-05 follow-up.
+
+### D15. Control-point tracking uses a skeleton-aware `articulated` backend, not plain Lucas-Kanade
+WP-09 measured pyramidal LK at 48.8 px `track_error` on F10 (target 2.0): flat-coloured limbs swinging ~25 px/frame defeat per-point optical flow. The `articulated` backend (rigid parts with known pivots, exhaustive angle search) measured 1.13–1.93 px. LK stays registered as a baseline. CoTracker/CoTracker3 are excluded on license (CC BY-NC); the TAPIR family (Apache-2.0) is the candidate if a learned tracker is needed.
+
+### O10. `articulated` assumes rigid, constant-length limbs
+Real animation uses squash-and-stretch, foreshortening and smears; the fixtures do not. The tracker's behaviour on real footage is unmeasured and may be poor. Before M2, run it on the lead's real clips; if it fails, evaluate a TAPIR-family learned tracker (Apache-2.0, weights license and size to be confirmed). WP-08 must tolerate low-confidence points and should ask users to seed shoulders and knees, not only hips and ankles (hips+ankles alone measured 57.3 px).
