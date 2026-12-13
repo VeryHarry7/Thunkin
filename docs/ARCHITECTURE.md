@@ -138,7 +138,7 @@ All JSON is UTF-8, keys in `snake_case`. Schemas live in `thunkin/schemas/*.json
     {"type": "redesign", "reference_frame": 12, "reference_image": "edits/e001/reference.png", "prompt": "...", "strength": 0.6}
   ],
   "composite": {"feather_px": 2, "apply_cleanup": false},
-  "backends": {"segment": "sam2", "plate": "median+propainter", "transform": "affine", "cleanup": null}
+  "backends": {"segment": "sam2", "plate": "median+telea", "transform": "affine", "cleanup": null}
 }
 ```
 Operations are applied in order. Phase 1 supports only `scale`; unknown operation types are a hard error, not ignored.

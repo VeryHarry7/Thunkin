@@ -44,7 +44,7 @@ Reason: see PRD §9. Not a follow-up.
 Reason: smaller surface, simpler testing. Revisit if third parties want to add backends.
 
 ### D14. Specific model choices are made inside each work package, not here
-The planning phase names candidate families (SAM-2-class video segmentation, CoTracker-class point tracking, ProPainter-class flow inpainting, masked video diffusion for cleanup) but models change quickly. Each worker surveys current options, picks one CPU-capable and one best-quality backend, and justifies the choice in the subpackage README with measured numbers on the fixtures. The lead may veto on license grounds: **only models with licenses permitting commercial use are acceptable**; note the license in the README.
+The planning phase names candidate families (SAM-2-class video segmentation, CoTracker-class point tracking, flow- or diffusion-based video inpainting with a commercial-use license (note: ProPainter itself is non-commercial), masked video diffusion for cleanup) but models change quickly. Each worker surveys current options, picks one CPU-capable and one best-quality backend, and justifies the choice in the subpackage README with measured numbers on the fixtures. The lead may veto on license grounds: **only models with licenses permitting commercial use are acceptable**; note the license in the README.
 
 ## Open
 
