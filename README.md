@@ -4,7 +4,7 @@ Thunkin changes a character's size and body proportions in an existing animated 
 
 It works by lifting the character off the frame as a layer, filling the hole it leaves, transforming the layer, and compositing it back. Phases 0 to 2 (size and proportion edits) run on CPU. Generative cleanup and redesign come later and need a GPU.
 
-**Status:** early scaffold. Only `thunkin init` works today; the other subcommands print "not implemented in this build" and exit with status 2.
+**Status:** Phase 1 works end to end on CPU: `thunkin run clip.mp4 project --click 36:410:300 --scale 1.4` (see `docs/USER_GUIDE.md`). Proportion tracking (`thunkin track`) exists; `thunkin cleanup` is not implemented in this build and exits with status 2. Thunkin is for editing content you have the rights to.
 
 ## Use it only on content you have rights to
 

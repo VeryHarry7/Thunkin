@@ -50,7 +50,7 @@ Every stage is a pure function of the project directory: it reads what earlier s
     audio.wav                       # extracted audio, or absent
   shots/
     <shot_id>/                      # e.g. s001
-      shot.json                     # {start_frame, end_frame, camera: "static"|"pan"|"other"}
+      shot.json                     # {start_frame, end_frame, camera: "static"|"pan"|"other"}; detected ids start at s000
       characters/
         <char_id>/                  # e.g. c1
           prompts.json              # user clicks, see §3.3

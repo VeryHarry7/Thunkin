@@ -9,15 +9,38 @@ from thunkin import __version__
 from thunkin.errors import ThunkinError, UserInputError
 from thunkin.io.project import Project
 
+USER_GUIDE = """\
+Change a character's size in existing animated video.
+
+Quick start (one command, one click on the character in any frame of the shot):
+
+  thunkin run clip.mp4 myproject --click 36:410:300 --scale 1.4
+
+This reads the clip, finds shots, tracks the character, rebuilds the background behind it,
+resizes it, composites everything and writes myproject/output/e001.mp4 (plus a side-by-side
+e001_compare.mp4). Re-running with a different --scale only redoes the cheap last steps.
+
+Step by step, each stage on its own (every stage reads and writes the project directory):
+init, shots detect, segment add-click / run / preview, plate build, transform run,
+composite run, render. `thunkin status PROJECT` shows what is done.
+
+Edit only video you have the rights to. Full walkthrough: docs/USER_GUIDE.md."""
+
 app = typer.Typer(
-    help="Change a character's size and proportions in existing animated video.",
+    help=USER_GUIDE,
     no_args_is_help=True,
     add_completion=False,
+    rich_markup_mode=None,
 )
 
-LICENSE_NOTICE = (
-    "Thunkin is for editing content you have the rights to. It does not download anything."
-)
+
+def _first_run_notice() -> None:
+    """Print the licensing message the first time Thunkin is used (marker: $THUNKIN_CACHE)."""
+    from thunkin.pipeline.firstrun import first_run_message_due
+
+    msg = first_run_message_due()
+    if msg:
+        typer.echo(msg, err=True)
 
 
 def _version(value: bool) -> None:
@@ -38,16 +61,28 @@ def main(
 
 @app.command()
 def init(
-    video: Annotated[Path, typer.Argument(help="Input video file (anything ffmpeg decodes).")],
+    video: Annotated[
+        Path,
+        typer.Argument(
+            help="Input video file (anything ffmpeg decodes), or a directory of PNG frames "
+            "(then give --fps). Up to 60 s; frames above 1920x1080 are downscaled."
+        ),
+    ],
     project: Annotated[Path, typer.Argument(help="Project directory to create (must not exist).")],
+    fps: Annotated[
+        float | None,
+        typer.Option("--fps", help="Frame rate; only for a directory of PNG frames."),
+    ] = None,
 ) -> None:
     """Create a project directory: extract frames and audio and write the manifest."""
-    typer.echo(LICENSE_NOTICE, err=True)
+    _first_run_notice()
     try:
-        proj = Project.create(video, project)
+        proj = Project.create(video, project, fps=fps)
     except ThunkinError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(1) from exc
+    for w in proj.warnings:
+        typer.echo(f"warning: {w}", err=True)
     src = proj.manifest["source"]
     typer.echo(
         f"created {proj.root}: {src['frame_count']} frames, "
@@ -822,20 +857,186 @@ def track_preview(
         typer.echo(str(p))
 
 
-def _stub(name: str, help_text: str) -> None:
-    def command() -> None:
-        typer.echo("not implemented in this build", err=True)
-        raise typer.Exit(2)
+@app.command()
+def run(
+    video: Annotated[
+        Path, typer.Argument(help="Input video file, or a directory of PNG frames (with --fps).")
+    ],
+    project: Annotated[
+        Path, typer.Argument(help="Project directory; created on the first run, reused after.")
+    ],
+    scale: Annotated[float, typer.Option("--scale", help="Size factor, 0.25 to 3.0.")],
+    click: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--click",
+            help="A click ON the character: FRAME:X:Y (frame counted from 0, pixels from the top "
+            "left of the full frame). Repeat it for several parts or frames; with the sam2 "
+            "backend click 2-3 different parts (head, body, legs). Clicks fall into the shot "
+            "that contains their frame, so one click per shot edits every shot.",
+        ),
+    ] = None,
+    exclude_click: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--exclude-click",
+            help="A click on something that is NOT the character but was picked up: FRAME:X:Y.",
+        ),
+    ] = None,
+    shadow_click: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--shadow-click", help="A click on the character's shadow (it is resized with it)."
+        ),
+    ] = None,
+    occluder_click: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--occluder-click",
+            help="A click on something that passes in front of the character: ID:FRAME:X:Y, "
+            "e.g. o1:40:200:650. It stays in front after the edit.",
+        ),
+    ] = None,
+    anchor: Annotated[
+        str,
+        typer.Option(
+            help="What stays put while the character resizes: feet (the feet stay on the "
+            "ground; default), centroid (middle of the body: flying or swimming) or "
+            "point:FRAME:X:Y (a fixed spot on the ground: jumps on the spot, feet cut off by "
+            "the frame). See docs/USER_GUIDE.md."
+        ),
+    ] = "feet",
+    shot: Annotated[
+        str,
+        typer.Option(help="Shot to edit: s001, s002 ... or all (default: every shot with clicks)."),
+    ] = "all",
+    char: Annotated[str, typer.Option(help="Character id (one character per edit).")] = "c1",
+    edit: Annotated[
+        str,
+        typer.Option(
+            help="Edit id. Use a new id (e002) to keep the earlier result next to a new scale."
+        ),
+    ] = "e001",
+    backends: Annotated[
+        str | None,
+        typer.Option(
+            help="Backends, e.g. segment=colorkey,plate=median+telea. Without segment=, sam2 is "
+            "used when the segment-ml extra and weights are available, else colorkey (synthetic "
+            "clips only) with a warning."
+        ),
+    ] = None,
+    device: Annotated[str, typer.Option(help="Where the segmentation model runs.")] = "cpu",
+    preview: Annotated[
+        bool,
+        typer.Option(
+            "--preview",
+            help="Work at half resolution in PROJECT_preview for a fast look; the full-size "
+            "project is not touched.",
+        ),
+    ] = False,
+    force: Annotated[
+        str | None,
+        typer.Option(
+            help="Re-run from this stage on even if it looks up to date: "
+            "shots, segment, plate, transform, composite or render."
+        ),
+    ] = None,
+    compare: Annotated[
+        bool,
+        typer.Option(help="Also write the side-by-side original | edited video."),
+    ] = True,
+    feather_px: Annotated[
+        float | None,
+        typer.Option(
+            "--feather-px",
+            help="Edge softness in pixels (default: 1 below 960 px wide, else 2).",
+        ),
+    ] = None,
+    fps: Annotated[
+        float | None, typer.Option("--fps", help="Frame rate, for a directory of PNG frames.")
+    ] = None,
+    smoothing_frames: Annotated[
+        int, typer.Option("--smoothing-frames", help="Anchor smoothing window; see transform run.")
+    ] = 7,
+    margin_px: Annotated[
+        int,
+        typer.Option("--margin-px", help="Plate hole margin; raise it if an outline ghost shows."),
+    ] = 6,
+) -> None:
+    """Run every stage end to end: shots, segment, plate, scale, composite, render.
 
-    command.__doc__ = help_text
-    app.command(name=name)(command)
+    Stages whose inputs have not changed are skipped (recorded in logs/stage_state.json), so
+    changing only --scale or --anchor does not redo segmentation or the clean plate.
+    """
+    from thunkin.pipeline.runner import RunOptions, parse_backends, run_pipeline
+
+    _first_run_notice()
+    try:
+        opts = RunOptions(
+            source=video,
+            project=project,
+            scale=scale,
+            clicks=click or [],
+            exclude_clicks=exclude_click or [],
+            shadow_clicks=shadow_click or [],
+            occluder_clicks=occluder_click or [],
+            anchor=anchor,
+            shot=shot,
+            char=char,
+            edit=edit,
+            backends=parse_backends(backends),
+            device=device,
+            preview=preview,
+            force=force,
+            compare=compare,
+            feather_px=feather_px,
+            smoothing_frames=smoothing_frames,
+            margin_px=margin_px,
+            fps=fps,
+        )
+        res = run_pipeline(opts, lambda m: typer.echo(m, err=True))
+    except ThunkinError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    for w in res.warnings:
+        typer.echo(f"warning: {w}", err=True)
+    typer.echo(
+        f"done in {res.total_s:.1f} s: ran {len(res.executed)} stage(s), "
+        f"skipped {len(res.skipped)} up to date (segmentation: {res.segment_backend})"
+    )
+    typer.echo(f"wrote {res.output}")
+    if res.compare:
+        typer.echo(f"wrote {res.compare}")
 
 
-for _name, _help in [
-    ("cleanup", "Run the optional cleanup pass (not implemented in this build)."),
-    ("run", "Run every stage end to end (not implemented in this build)."),
-]:
-    _stub(_name, _help)
+@app.command()
+def status(project: ProjectArg) -> None:
+    """Show which stages are done for each shot, character and edit, with their timings."""
+    from thunkin.pipeline.status import project_status
+
+    try:
+        proj = Project.open(project)
+        rows = project_status(proj)
+    except ThunkinError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    src = proj.manifest["source"]
+    typer.echo(
+        f"{proj.root}: {src['frame_count']} frames, {src['width']}x{src['height']} "
+        f"@ {src['fps']:g} fps"
+    )
+    for r in rows:
+        mark = "done   " if r.done else "not yet"
+        secs = f"{r.seconds:6.1f} s" if r.seconds is not None else "       -"
+        typer.echo(f"  {r.stage:<10} {r.where:<16} {mark} {secs}  {r.note}".rstrip())
+
+
+@app.command()
+def cleanup() -> None:
+    """Run the optional cleanup pass (not implemented in this build)."""
+    typer.echo("not implemented in this build", err=True)
+    raise typer.Exit(2)
+
 
 if __name__ == "__main__":
     app()

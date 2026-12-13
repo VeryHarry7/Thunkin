@@ -1,4 +1,6 @@
-# WP-10 — Generative cleanup pass and safety filters
+> **Status: deferred** (DECISIONS D21). Originally WP-10. The safety deliverables become a hard requirement before the tool is shared with anyone or deployed. The generative cleanup pass deliverables are deferred until after M3 and may be dropped if regeneration (WP-11) makes them unnecessary. WP-11 already ships a minimal prompt guard; this package replaces it with the full layer.
+
+# WP-15 — Full safety layer (and deferred generative cleanup pass)
 
 Phase 3 · Effort L · Risk High · GPU **required** · Depends on: M1 signed off · Unblocks: WP-11, M3
 

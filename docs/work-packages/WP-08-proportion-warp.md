@@ -1,3 +1,5 @@
+> **Status: dropped** (DECISIONS D20). Kept for reference only; do not build.
+
 # WP-08 — Proportion warp
 
 Phase 2 · Effort L · Risk Medium · GPU no · Depends on: WP-07 (M1), WP-09 · Unblocks: M2
