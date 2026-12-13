@@ -52,7 +52,10 @@ Row statuses: `pass`, `fail`, `error` (outputs exist but could not be evaluated)
 
 ## Metric interpretation choices
 
-- `anchor_jitter` is measured on the anchor row (y). The reference is the GT feet row,
+- `anchor_jitter` is measured on the y of the smoothed anchors the transform stage recorded in
+  `edits/<edit>/cache/anchors.json` (row detail "anchors: recorded by transform stage"); if the
+  file is missing it falls back to the lowest row of the output mask and the row says
+  "FALLBACK (output mask)" (DECISIONS D16). The reference is the GT feet row,
   `round(anchor.y - lift_px)` where the feet are visible, which equals the lowest GT mask row.
   In airborne frames (F05) `anchor.json` holds the ground row below the figure, which a
   feet-anchored transform correctly does not reproduce.

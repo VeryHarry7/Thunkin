@@ -64,6 +64,8 @@ class AnchorTrack:
 
         return {
             "mode": self.mode,
+            # the smoothed anchors the scale was centred on, by global frame index
+            "anchors": {str(t): pt(self.anchors[t]) for t in sorted(self.anchors)},
             "frames": {
                 str(t): {"raw": pt(self.raw[t]), "smoothed": pt(self.anchors[t])}
                 for t in sorted(self.anchors)
