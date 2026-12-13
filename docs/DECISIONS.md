@@ -74,3 +74,9 @@ The harness reads the bottom row of the *output* mask, so with real (noisy) segm
 
 ### O9. `point` anchor is a fixed, untracked point
 It scales a travelling character's whole path about one spot (F05 ×2.0: 18.95 px contact error) and is wrong in pans. Proposed: an anchor mode that fixes only the ground row and lets x follow the feet. Candidate for WP-07 or a WP-05 follow-up.
+
+### D15. Control-point tracking uses a skeleton-aware `articulated` backend, not plain Lucas-Kanade
+WP-09 measured pyramidal LK at 48.8 px `track_error` on F10 (target 2.0): flat-coloured limbs swinging ~25 px/frame defeat per-point optical flow. The `articulated` backend (rigid parts with known pivots, exhaustive angle search) measured 1.13–1.93 px. LK stays registered as a baseline. CoTracker/CoTracker3 are excluded on license (CC BY-NC); the TAPIR family (Apache-2.0) is the candidate if a learned tracker is needed.
+
+### O10. `articulated` assumes rigid, constant-length limbs
+Real animation uses squash-and-stretch, foreshortening and smears; the fixtures do not. The tracker's behaviour on real footage is unmeasured and may be poor. Before M2, run it on the lead's real clips; if it fails, evaluate a TAPIR-family learned tracker (Apache-2.0, weights license and size to be confirmed). WP-08 must tolerate low-confidence points and should ask users to seed shoulders and knees, not only hips and ankles (hips+ankles alone measured 57.3 px).
