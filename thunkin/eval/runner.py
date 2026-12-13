@@ -240,6 +240,9 @@ class _Ctx:
             out = fn()
         except NotRun:
             return
+        except M.NoData as exc:
+            self.notes.append(f"{self.fixture} {metric}: not applicable ({exc})")
+            return
         except Exception as exc:
             self.measurements.append(
                 Result(stage, metric, self.fixture, ERROR, params=params, detail=_err(exc))

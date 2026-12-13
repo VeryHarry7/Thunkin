@@ -50,6 +50,11 @@ def shot_boundary_f1(
 #     reports that as an error, never as a perfect score.
 # ---------------------------------------------------------------------------------------------
 
+
+class NoData(ValueError):
+    """Nothing to evaluate (e.g. every GT mask is empty); the runner reports "not applicable"."""
+
+
 PSNR_CAP_DB = 100.0
 """PSNR reported for a region that is bit-identical (MSE 0 would be infinite)."""
 
@@ -88,7 +93,7 @@ def mask_iou(pred: Mapping[int, np.ndarray], gt: Mapping[int, np.ndarray]) -> fl
         p = np.asarray(_need(pred, t, "mask_iou prediction")) > 0
         scores.append(np.count_nonzero(p & g) / np.count_nonzero(p | g))
     if not scores:
-        raise ValueError("mask_iou: every ground-truth mask is empty")
+        raise NoData("mask_iou: every ground-truth mask is empty")
     return float(np.mean(scores))
 
 
@@ -137,7 +142,7 @@ def mask_boundary_f(
         prec, rec = _within(bp, bg, tolerance_px), _within(bg, bp, tolerance_px)
         scores.append(0.0 if prec + rec == 0 else 2 * prec * rec / (prec + rec))
     if not scores:
-        raise ValueError("mask_boundary_f: every ground-truth mask is empty")
+        raise NoData("mask_boundary_f: every ground-truth mask is empty")
     return float(np.mean(scores))
 
 
@@ -164,7 +169,7 @@ def plate_psnr(
         mse = float(np.mean((p - g) ** 2))
         scores.append(PSNR_CAP_DB if mse == 0 else min(PSNR_CAP_DB, 10 * np.log10(255.0**2 / mse)))
     if not scores:
-        raise ValueError("plate_psnr: the hole is empty in every frame")
+        raise NoData("plate_psnr: the hole is empty in every frame")
     return float(np.mean(scores))
 
 
@@ -200,7 +205,7 @@ def plate_temporal_flicker(
 
         diffs.append(d(plate, "plate_temporal_flicker plate") - d(gt_background, "gt background"))
     if not diffs:
-        raise ValueError("plate_temporal_flicker: no consecutive frames share a hole")
+        raise NoData("plate_temporal_flicker: no consecutive frames share a hole")
     return float(np.mean(diffs))
 
 
@@ -225,7 +230,7 @@ def scale_accuracy(
         if hs and ho:
             errs.append(abs(ho / hs - factor) / factor)
     if not errs:
-        raise ValueError("scale_accuracy: no frame has both a source and an output mask")
+        raise NoData("scale_accuracy: no frame has both a source and an output mask")
     return float(np.mean(errs))
 
 
@@ -245,7 +250,7 @@ def anchor_jitter(anchor: Sequence[float], gt_anchor: Sequence[float]) -> float:
     e = np.diff(a) - np.diff(g)
     e = e[np.isfinite(e)]
     if len(e) == 0:
-        raise ValueError("anchor_jitter: no consecutive valid frames")
+        raise NoData("anchor_jitter: no consecutive valid frames")
     return float(np.std(e))
 
 
@@ -262,7 +267,7 @@ def ground_contact_error(
     g = np.asarray(gt_y, dtype=np.float64)
     ok = np.asarray(grounded, dtype=bool) & np.isfinite(b)
     if not ok.any():
-        raise ValueError("ground_contact_error: no grounded frame with a visible output")
+        raise NoData("ground_contact_error: no grounded frame with a visible output")
     return float(np.mean(np.abs(b[ok] - g[ok])))
 
 
@@ -319,7 +324,7 @@ def occluder_integrity(
         k = (np.abs(o - s) <= tolerance).all(axis=-1)
         scores.append(np.count_nonzero(m & k) / np.count_nonzero(m))
     if not scores:
-        raise ValueError("occluder_integrity: the occluder mask is empty in every frame")
+        raise NoData("occluder_integrity: the occluder mask is empty in every frame")
     return float(np.mean(scores))
 
 
@@ -348,7 +353,7 @@ def track_error(tracked: Mapping, gt: Mapping) -> float:
                 raise ValueError(f"track_error: no tracked point for frame {k}, {name}")
             errs.append(float(np.hypot(q[0] - x, q[1] - y)))
     if not errs:
-        raise ValueError("track_error: no GT-visible control point")
+        raise NoData("track_error: no GT-visible control point")
     return float(np.mean(errs))
 
 
@@ -368,7 +373,7 @@ def warp_target_error(warped: Mapping, targets: Mapping) -> float:
                 raise ValueError(f"warp_target_error: no warped point for frame {k}, {name}")
             errs.append(float(np.hypot(q[0] - p[0], q[1] - p[1])))
     if not errs:
-        raise ValueError("warp_target_error: no targets")
+        raise NoData("warp_target_error: no targets")
     return float(np.mean(errs))
 
 

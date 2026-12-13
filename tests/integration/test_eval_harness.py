@@ -17,8 +17,8 @@ from thunkin.eval.selftest import copy_project, install_gt_outputs
 from thunkin.eval.targets import ALL_FIXTURES, load_targets
 from thunkin.io.frames import frame_name
 
-SELF_FIXTURES = ["F03", "F04", "F05", "F08", "F10"]
-"""Occlusion with empty GT frames, a shadow, a jump, two shots, and a proportions edit."""
+SELF_FIXTURES = ["F03", "F04", "F05", "F07", "F08", "F10"]
+"""Occlusion with empty GT frames, a shadow, a jump, cropped feet, two shots, a proportions edit."""
 
 
 @pytest.fixture(scope="module")
@@ -57,12 +57,21 @@ def test_gt_as_output_scores_perfectly(selfcheck):
         )
         measured = {r.metric for r in report.results if r.value is not None}
         for metric in PERFECT:
+            if fid == "F07" and metric in ("anchor_jitter", "ground_contact_error"):
+                continue  # the feet are below the frame: nothing to measure
             assert metric in measured, f"{fid}: {metric} was not measured"
         for r in report.results:
             if r.value is None or r.metric == "wall_time_s":
                 continue
             want = {**PERFECT, "occluder_integrity": 1.0, "warp_target_error": 0.0}[r.metric]
             assert r.value == pytest.approx(want, abs=1e-9), (fid, r.metric, r.params, r.value)
+
+
+def test_cropped_feet_are_not_applicable_not_an_error(selfcheck):
+    report = selfcheck["F07"][2]
+    assert not [r for r in report.results if r.status == "error"]
+    assert report.value("anchor_jitter", "F07") is None
+    assert any("F07 anchor_jitter: not applicable" in n for n in report.notes)
 
 
 def test_gt_as_output_specific_rows(selfcheck):

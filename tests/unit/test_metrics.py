@@ -187,8 +187,9 @@ def test_anchor_jitter_hand_case():
     assert M.anchor_jitter([5, 6, 7], [0, 1, 2]) == 0.0  # constant offset is not jitter
     # a NaN invalidates both pairs that touch it; only the pair (3 -> 4) remains: error 0
     assert M.anchor_jitter([0, np.nan, 2, 3], [0, 1, 2, 3]) == 0.0
-    with pytest.raises(ValueError):
+    with pytest.raises(M.NoData):  # a NoData is a ValueError the runner reports as n/a
         M.anchor_jitter([0, np.nan], [0, 1])
+    assert issubclass(M.NoData, ValueError)
 
 
 def test_ground_contact_error_hand_case():
