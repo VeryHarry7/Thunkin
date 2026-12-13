@@ -14,6 +14,10 @@ Also reported, outside the harness:
   lowest rows of the predicted and GT character masks (`anchor_jitter`'s formula applied to the
   mask's bottom row; WP-12b: anchor jitter fails above about +-1 px of edge noise per frame),
   plus the largest |step error| and the share of steps with |error| > 1 px;
+- `feet_anchor_jitter`: the transform stage's own feet anchors (`compute_anchors`, mode feet,
+  default 7-frame smoothing) on the predicted masks, scored with `anchor_jitter` against the
+  harness's GT reference (`anchor.y - lift_px` where the feet are visible), i.e. what the
+  scale row would read before any scaling; `feet_anchor_jitter_gt` is the same on GT masks;
 - the same three numbers and IoU / boundary F after the WP-03 3-frame temporal median, computed
   from the written masks with `postprocess(..., PostProcess(temporal_median=True))`;
 - shadow / occluder IoU when the fixture prompts them; the one-click expansion record
@@ -25,6 +29,7 @@ sam2 needs the `segment-ml` extra and cached weights (never downloaded here).
 
 import argparse
 import json
+import math
 import shutil
 import sys
 import tempfile
@@ -41,6 +46,7 @@ from thunkin.io.project import Project
 from thunkin.io.stagelog import read_stage_log
 from thunkin.segment.postprocess import PostProcess, postprocess
 from thunkin.segment.stage import run_segment
+from thunkin.transform.anchor import compute_anchors
 
 ALL = ["F01", "F02", "F03", "F04", "F05", "F06", "F09"]
 
@@ -64,6 +70,24 @@ def bottom_row_stats(pred: dict[int, np.ndarray], gt: dict[int, np.ndarray]) -> 
         "bottom_max_err": float(np.abs(e).max()),
         "bottom_frac_gt1": round(float(np.mean(np.abs(e) > 1)), 4),
     }
+
+
+def feet_anchor_jitter(
+    masks: dict[int, np.ndarray], gt: dict[int, np.ndarray], anchors: dict
+) -> float | None:
+    """anchor_jitter of the transform's smoothed feet anchors (see module docstring)."""
+    track = compute_anchors(masks, mode="feet")
+    ys, ref = [], []
+    for t in sorted(masks):
+        a = anchors[str(t)]
+        feet_visible = bool(gt[t].any()) and (a["contact_visible"] or not a["grounded"])
+        ref.append(math.floor(a["y"] - a["lift_px"] + 0.5) if feet_visible else math.nan)
+        pt = track.anchors.get(t)
+        ys.append(math.nan if pt is None else pt[1])
+    try:
+        return round(anchor_jitter(ys, ref), 4)
+    except ValueError:
+        return None
 
 
 def _fid(path: Path) -> str:
@@ -90,9 +114,9 @@ def run_one(
             doc["start_frame"], doc["end_frame"] = frames
             path.write_text(json.dumps(doc, indent=2))
             project = Project.open(root)
-        kwargs: dict[str, Any] = {"download": False}
+        kwargs: dict[str, Any] = {}
         if backend == "sam2":
-            kwargs.update(one_click=mode, variant=variant)
+            kwargs.update(download=False, one_click=mode, variant=variant)
         t0 = time.perf_counter()
         recs = {}
         for shot_id in project.shot_ids():
@@ -117,6 +141,7 @@ def run_one(
                     og = read_gt_masks(gt_dir, "occluders", d.name)
                     extra[f"occluder_{d.name}_iou"] = round(mask_iou(op, {t: og[t] for t in op}), 4)
         gts = {t: gt[t] for t in pred}
+        anchors = json.loads((gt_dir / "anchor.json").read_text())["frames"]
         med = postprocess(pred, PostProcess(temporal_median=True))
         log = read_stage_log(project.logs_dir, "segment") or {}
         entries = log.get("entries", {})
@@ -135,6 +160,8 @@ def run_one(
                 r.metric: r.status for r in report.rows("segment", [fid]) if r.target_id
             },
             **bottom_row_stats(pred, gts),
+            "feet_anchor_jitter": feet_anchor_jitter(pred, gts, anchors),
+            "feet_anchor_jitter_gt": feet_anchor_jitter(gts, gts, anchors),
             "median_mask_iou": round(mask_iou(med, gts), 4),
             "median_mask_boundary_f": round(mask_boundary_f(med, gts), 4),
             **{f"median_{k}": v for k, v in bottom_row_stats(med, gts).items()},
