@@ -265,7 +265,7 @@ Pixels where `plate == original` and no layer touches must be bit-identical to t
 
 - Stages validate their inputs against the schemas and the directory rules on entry and fail fast with a message naming the file.
 - Partial outputs are written to a temporary sibling directory and moved into place on success, so a crashed stage never leaves a half-written contract directory.
-- Every stage writes `logs/<stage>.json` with timings, backend name and version, parameters, and warnings. Handoff reports quote these numbers rather than estimates.
+- Every stage writes `logs/<stage>.json` via `thunkin.io.stagelog.StageLog`: `{stage, backend, params, timings: {<step>_s, total_s}, warnings: [...], ...stage-specific}`. Handoff reports quote these numbers rather than estimates.
 
 ## 9. What is deliberately not in the architecture
 

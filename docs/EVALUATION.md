@@ -52,6 +52,7 @@ Numbers are Phase 1/2 exit targets on the fixture set using CPU backends unless 
 | Stage | Metric | Fixtures | Target |
 |---|---|---|---|
 | shots | `shot_boundary_f1` | F08 | 1.0 |
+| shots | `shot_boundary_f1` (no false cuts: expected cut set is empty) | F01–F07 | 1.0 |
 | segment | `mask_iou` | F01–F05, F09 | ≥ 0.92 |
 | segment | `mask_iou` | F06 | ≥ 0.85 |
 | segment | `mask_boundary_f` | F06 | ≥ 0.80 |
