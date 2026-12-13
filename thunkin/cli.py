@@ -433,6 +433,93 @@ def eval_sheet(
         raise typer.Exit(1)
 
 
+composite_app = typer.Typer(
+    help="Put the resized character back on the clean plate, with occluders in front.",
+    no_args_is_help=True,
+)
+app.add_typer(composite_app, name="composite")
+
+
+@composite_app.command("run")
+def composite_run(
+    project: Annotated[Path, typer.Argument(help="Project directory.")],
+    shot: Annotated[str, typer.Option("--shot", help="Shot id, e.g. s001.")],
+    char: Annotated[str, typer.Option("--char", help="Character id, e.g. c1.")],
+    edit: Annotated[str, typer.Option("--edit", help="Edit id, e.g. e001.")] = "e001",
+    feather_px: Annotated[
+        float | None,
+        typer.Option(
+            "--feather-px",
+            help="Edge softness in pixels (default: the edit's composite.feather_px, 2). Use 1 "
+            "or less on small frames; 0 gives hard edges.",
+        ),
+    ] = None,
+    shadow_darkness: Annotated[
+        float | None,
+        typer.Option(
+            "--shadow-darkness",
+            help="How dark the shadow is, 0 to 1 (default: measured from the source shot).",
+        ),
+    ] = None,
+) -> None:
+    """Composite every frame of a shot: plate, shadow, character, then occluders on top.
+
+    Needs the plate (`thunkin plate build`) and the transformed layers
+    (`thunkin transform run`). Occluder masks, if any, are copied from the source frames.
+
+    Writes edits/<edit>/composite/ and logs/composite.json.
+    """
+    from thunkin.composite.run import run_composite
+
+    try:
+        res = run_composite(
+            Project.open(project),
+            shot,
+            char,
+            edit,
+            feather_px=feather_px,
+            shadow_darkness=shadow_darkness,
+        )
+    except ThunkinError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(
+        f"composite {shot}/{char}/{edit}: {res.frames} frames, feather {res.feather_px:g} px, "
+        f"shadow darkness {res.shadow_darkness:.2f}, "
+        f"occluders: {', '.join(res.occluders) or 'none'}"
+    )
+    for w in res.warnings:
+        typer.echo(f"warning: {w}", err=True)
+
+
+@app.command()
+def render(
+    project: Annotated[Path, typer.Argument(help="Project directory.")],
+    edit: Annotated[str, typer.Option("--edit", help="Edit id, e.g. e001.")] = "e001",
+    compare: Annotated[
+        bool,
+        typer.Option(help="Also write a side-by-side video (original | edited) with labels."),
+    ] = False,
+) -> None:
+    """Encode the finished video: edited shots from the composite, the rest from the source.
+
+    Same frame rate and size as the input; the original audio is kept; the file is tagged as
+    edited with Thunkin. Writes output/<edit>.mp4 (and output/<edit>_compare.mp4).
+    """
+    from thunkin.render.render import render_edit
+
+    try:
+        res = render_edit(Project.open(project), edit, compare=compare)
+    except ThunkinError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"wrote {res.output} ({res.edited_frames} of {res.total_frames} frames edited)")
+    if res.compare:
+        typer.echo(f"wrote {res.compare}")
+    for w in res.warnings:
+        typer.echo(f"warning: {w}", err=True)
+
+
 track_app = typer.Typer(help="Control-point tracking for proportion edits.", no_args_is_help=True)
 app.add_typer(track_app, name="track")
 
@@ -568,9 +655,7 @@ def _stub(name: str, help_text: str) -> None:
 
 for _name, _help in [
     ("segment", "Track a clicked character through a shot (not implemented in this build)."),
-    ("composite", "Composite edited layers over the plate (not implemented in this build)."),
     ("cleanup", "Run the optional cleanup pass (not implemented in this build)."),
-    ("render", "Encode edited frames to a video (not implemented in this build)."),
     ("run", "Run every stage end to end (not implemented in this build)."),
 ]:
     _stub(_name, _help)
