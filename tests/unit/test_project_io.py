@@ -334,7 +334,6 @@ def test_cli_init_and_stubs(tiny_video, tmp_path):
     for cmd in (
         "segment",
         "track",
-        "transform",
         "composite",
         "cleanup",
         "render",
