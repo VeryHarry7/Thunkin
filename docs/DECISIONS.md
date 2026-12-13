@@ -80,3 +80,9 @@ WP-09 measured pyramidal LK at 48.8 px `track_error` on F10 (target 2.0): flat-c
 
 ### O10. `articulated` assumes rigid, constant-length limbs
 Real animation uses squash-and-stretch, foreshortening and smears; the fixtures do not. The tracker's behaviour on real footage is unmeasured and may be poor. Before M2, run it on the lead's real clips; if it fails, evaluate a TAPIR-family learned tracker (Apache-2.0, weights license and size to be confirmed). WP-08 must tolerate low-confidence points and should ask users to seed shoulders and knees, not only hips and ankles (hips+ankles alone measured 57.3 px).
+
+### O11. Occluder spill is invisible to the metrics
+On F03 end to end with `colorkey`, the predicted occluder mask spreads onto the similarly coloured house wall, so a patch of the house (with its window grid) is re-layered over the enlarged character's head. Every metric passes because `occluder_integrity` only scores pixels inside the GT occluder. Proposed: an `occluder_spill` metric (predicted-occluder pixels outside the dilated GT occluder, as a fraction of frame area, target ≤ 0.001) next to `occluder_integrity`, plus the O7 plate-ghost metric, as one small WP-12 follow-up. Until then reviewers look at the F03 comparison frames.
+
+### D17. M1 is signed off with the `sam2` backend, not `colorkey`
+`colorkey` is a fixture/CI backend tuned to flat synthetic figures; WP-07 confirmed visible failures with it even on the fixtures (O11). The real-clip M1 evaluation runs with `--backends segment=sam2` after WP-03b lands. A median ≥ 3 obtained with `colorkey` does not count.
