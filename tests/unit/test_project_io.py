@@ -128,6 +128,29 @@ def test_layer_round_trip_cropped(project):
     assert set(project.read_layers("s001", "c1")) == {0, 1, 2, 3}
 
 
+def test_full_layer_round_trip(project):
+    span = ShotSpan("s001", 0, 2)
+    project.add_shot(span)
+    rng = np.random.default_rng(2)
+    layers = {i: rng.integers(0, 256, (H, W, 4), dtype=np.uint8) for i in range(3)}
+    layers[1][:] = 0  # absent character: fully transparent canvas, file still written
+    project.write_full_layers("s001", "c1", "e001", layers, kind="shadow")
+    d = project.transformed_dir("s001", "c1", "e001", "shadow")
+    assert sorted(p.name for p in d.iterdir()) == ["000000.png", "000001.png", "000002.png"]
+    back = project.read_full_layers("s001", "c1", "e001", kind="shadow")
+    assert all(np.array_equal(back[i], layers[i]) for i in range(3))
+    with pytest.raises(ContractError, match="must cover every frame"):
+        project.write_full_layers("s001", "c1", "e001", {0: layers[0]})
+    with pytest.raises(ContractError, match="expected uint8"):
+        project.write_full_layers(
+            "s001", "c1", "e002", {i: np.zeros((H, W, 3), np.uint8) for i in range(3)}
+        )
+    assert not project.transformed_dir("s001", "c1", "e002").exists()
+    (d / "000002.png").unlink()
+    with pytest.raises(ContractError, match="missing transformed layer"):
+        project.read_full_layers("s001", "c1", "e001", kind="shadow")
+
+
 def test_frames_round_trip(project):
     span = ShotSpan("s001", 0, 1)
     project.add_shot(span)
@@ -310,7 +333,6 @@ def test_cli_init_and_stubs(tiny_video, tmp_path):
     assert again.exit_code == 1 and "not empty" in again.output
     for cmd in (
         "segment",
-        "transform",
         "composite",
         "cleanup",
         "render",
