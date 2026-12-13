@@ -28,7 +28,8 @@ Dropped: WP-08 proportion warp (D20). Deferred: generative cleanup pass (was par
 
 | Wave | Packages | Precondition |
 |---|---|---|
-| now | WP-03b, WP-12c (running); WP-10 (fake provider + interface first) | none |
+| now | WP-03b, WP-12c | none |
+| on hold | WP-10 (lead's call, 2026-12-13: finish Phase 1 stages first; provider not yet chosen) | lead resumes it |
 | next | WP-10 real-provider adapter | lead picks a provider (DECISIONS O12) and adds its key via the environment's credential store |
 | then | WP-11 | M1 signed off (real clips, sam2) and M2 |
 | later | WP-13, WP-15 | M3 |
