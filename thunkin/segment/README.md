@@ -141,6 +141,19 @@ similar thin strokes of nearly the same colour, so colour keying finds the head 
 not the limbs. F09 recovers after the crossing, but the 4–6 crossing frames themselves score
 0.18–0.67. sam2 was not run on the fixtures (see below).
 
+Corrective clicks on F09 (a negative click on the other figure and a positive click on the
+character, placed at the GT deepest points, added to the default prompts; shot IoU 0.9412
+without them):
+
+| Second prompted frame | Frames changed | Shot IoU after | Note |
+|---|---|---|---|
+| 50 (figures apart) | 43 only (0.691 to 0.783) | 0.9425 | tested in `test_segment_fixtures.py` |
+| 44 (just apart) | 36 (0.825 to 0.814), 43 (0.691 to 0.778) | 0.9422 | |
+| 40 (overlapping) | many | 0.8682 | worse: the character is mostly hidden there |
+
+So on F09 corrective clicks are honoured but change little: the crossing frames 37–42 come
+out the same from either prompted frame.
+
 ### WP-03 synthetic clips
 
 Machine: 4 CPU cores, 15 GB RAM, no GPU, Python 3.13. Clips: WP-03's synthetic clips
@@ -163,26 +176,26 @@ positive click on the head at frame 28, where they overlap.
 
 | Backend | Seed | Clip | Median | IoU | Boundary F | FP px | char s | total s | Other masks (IoU) |
 |---|---|---|---|---|---|---|---|---|---|
-| colorkey | 0 | baseline | off | 0.9615 | 0.9571 | 0 | 1.043 | 2.949 | shadow 0.824 |
-| colorkey | 0 | baseline | on | 0.9251 | 0.9025 | 0 | 0.963 | 2.913 | shadow 0.771 |
-| colorkey | 0 | occluded | off | 0.9287 | 0.9564 | 0 | 1.162 | 2.709 | occluders/o1 0.924 |
-| colorkey | 0 | occluded | on | 0.9083 | 0.9227 | 0 | 1.438 | 3.168 | occluders/o1 0.926 |
-| colorkey | 0 | two_figures | off | 0.9323 | 0.9226 | 0 | 1.204 | 1.424 | - |
-| colorkey | 0 | two_figures +corrective | off | 0.9342 | 0.9247 | 0 | 1.55 | 1.755 | - |
-| colorkey | 0 | two_figures | on | 0.9020 | 0.8784 | 0 | 1.198 | 1.547 | - |
-| colorkey | 0 | two_figures +corrective | on | 0.9050 | 0.8841 | 0 | 1.537 | 1.851 | - |
-| colorkey | 0 | thin_limbs | off | 0.9093 | 0.9166 | 0 | 1.023 | 1.263 | - |
-| colorkey | 0 | thin_limbs | on | 0.8542 | 0.7959 | 0 | 0.987 | 1.337 | - |
-| colorkey | 1 | baseline | off | 0.9735 | 0.9925 | 0 | 1.032 | 2.867 | shadow 0.804 |
-| colorkey | 1 | baseline | on | 0.9367 | 0.9324 | 0 | 1.103 | 3.101 | shadow 0.755 |
-| colorkey | 1 | occluded | off | 0.9215 | 0.9507 | 0 | 1.162 | 2.347 | occluders/o1 0.907 |
-| colorkey | 1 | occluded | on | 0.9014 | 0.9163 | 0 | 1.172 | 2.458 | occluders/o1 0.910 |
-| colorkey | 1 | two_figures | off | 0.9330 | 0.9220 | 0 | 1.179 | 1.377 | - |
-| colorkey | 1 | two_figures +corrective | off | 0.9349 | 0.9244 | 0 | 1.409 | 1.57 | - |
-| colorkey | 1 | two_figures | on | 0.9023 | 0.8771 | 0 | 1.164 | 1.404 | - |
-| colorkey | 1 | two_figures +corrective | on | 0.9053 | 0.8829 | 0 | 1.388 | 1.625 | - |
-| colorkey | 1 | thin_limbs | off | 0.9339 | 0.9327 | 0 | 0.993 | 1.177 | - |
-| colorkey | 1 | thin_limbs | on | 0.8775 | 0.8085 | 0 | 0.972 | 1.264 | - |
+| colorkey | 0 | baseline | off | 0.9615 | 0.9571 | 0 | 1.006 | 2.992 | shadow 0.824 |
+| colorkey | 0 | baseline | on | 0.9251 | 0.9025 | 0 | 0.984 | 3.147 | shadow 0.771 |
+| colorkey | 0 | occluded | off | 0.9287 | 0.9564 | 0 | 1.248 | 2.756 | occluders/o1 0.924 |
+| colorkey | 0 | occluded | on | 0.9083 | 0.9227 | 0 | 1.233 | 2.858 | occluders/o1 0.926 |
+| colorkey | 0 | two_figures | off | 0.9323 | 0.9226 | 0 | 1.365 | 1.579 | - |
+| colorkey | 0 | two_figures +corrective | off | 0.9342 | 0.9247 | 0 | 1.483 | 1.668 | - |
+| colorkey | 0 | two_figures | on | 0.9020 | 0.8784 | 0 | 1.167 | 1.561 | - |
+| colorkey | 0 | two_figures +corrective | on | 0.9050 | 0.8841 | 0 | 1.469 | 1.759 | - |
+| colorkey | 0 | thin_limbs | off | 0.9093 | 0.9166 | 0 | 0.982 | 1.175 | - |
+| colorkey | 0 | thin_limbs | on | 0.8542 | 0.7959 | 0 | 0.975 | 1.284 | - |
+| colorkey | 1 | baseline | off | 0.9735 | 0.9925 | 0 | 0.98 | 2.756 | shadow 0.804 |
+| colorkey | 1 | baseline | on | 0.9367 | 0.9324 | 0 | 0.987 | 3.037 | shadow 0.755 |
+| colorkey | 1 | occluded | off | 0.9215 | 0.9507 | 0 | 1.19 | 2.362 | occluders/o1 0.907 |
+| colorkey | 1 | occluded | on | 0.9014 | 0.9163 | 0 | 1.109 | 2.473 | occluders/o1 0.910 |
+| colorkey | 1 | two_figures | off | 0.9330 | 0.9220 | 0 | 1.107 | 1.289 | - |
+| colorkey | 1 | two_figures +corrective | off | 0.9349 | 0.9244 | 0 | 1.451 | 1.625 | - |
+| colorkey | 1 | two_figures | on | 0.9023 | 0.8771 | 0 | 1.279 | 1.543 | - |
+| colorkey | 1 | two_figures +corrective | on | 0.9053 | 0.8829 | 0 | 1.419 | 1.694 | - |
+| colorkey | 1 | thin_limbs | off | 0.9339 | 0.9327 | 0 | 0.937 | 1.134 | - |
+| colorkey | 1 | thin_limbs | on | 0.8775 | 0.8085 | 0 | 0.943 | 1.258 | - |
 | sam2 | 0 | baseline | off | 0.9716 | 0.9970 | 0 | 290.013 | 568.209 | shadow 0.759 |
 | sam2 | 0 | occluded | off | 0.9451 | 0.9938 | 0 | 140.5 | 265.399 | occluders/o1 0.151 |
 | sam2 | 0 | two_figures | off | 0.9666 | 0.9911 | 0 | 89.089 | 89.518 | - |
