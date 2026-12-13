@@ -74,12 +74,27 @@ def probe(path: str | Path) -> VideoInfo:
     )
 
 
-def extract_frames(video: str | Path, frames_dir: str | Path) -> int:
-    """Decode every frame to `frames_dir/%06d.png` (zero-based, RGB). Returns the frame count."""
+def extract_frames(
+    video: str | Path, frames_dir: str | Path, size: tuple[int, int] | None = None
+) -> int:
+    """Decode every frame to `frames_dir/%06d.png` (zero-based, RGB). Returns the frame count.
+
+    `size` = (width, height) rescales every frame (used for inputs above 1920x1080).
+    """
     frames_dir = Path(frames_dir)
     frames_dir.mkdir(parents=True, exist_ok=True)
+    scale: list[str | Path] = [] if size is None else ["-vf", f"scale={size[0]}:{size[1]}"]
     proc = _run(
-        ["-i", video, "-fps_mode", "passthrough", "-start_number", "0", frames_dir / "%06d.png"]
+        [
+            "-i",
+            video,
+            *scale,
+            "-fps_mode",
+            "passthrough",
+            "-start_number",
+            "0",
+            frames_dir / "%06d.png",
+        ]
     )
     if proc.returncode != 0:
         raise _fail("extract frames", proc)

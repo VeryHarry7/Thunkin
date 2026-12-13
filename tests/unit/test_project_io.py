@@ -331,10 +331,7 @@ def test_cli_init_and_stubs(tiny_video, tmp_path):
     assert Project.open(tmp_path / "proj").frame_count == N
     again = runner.invoke(app, ["init", str(tiny_video), str(tmp_path / "proj")])
     assert again.exit_code == 1 and "not empty" in again.output
-    for cmd in (
-        "cleanup",
-        "run",
-    ):
+    for cmd in ("cleanup",):
         res = runner.invoke(app, [cmd])
         assert res.exit_code == 2, cmd
         assert "not implemented in this build" in res.output

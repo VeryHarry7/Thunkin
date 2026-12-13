@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import shutil
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,49 @@ from thunkin.io.schema import validate
 from thunkin.types import Frame, Layer, Mask, ShotSpan
 
 LAYER_KINDS = ("character", "shadow")
+
+MAX_SECONDS = 60.0  # PRD 6.1: longer clips are refused
+MAX_LONG_SIDE, MAX_SHORT_SIDE = 1920, 1080  # PRD 6.1: larger inputs are downscaled
+
+
+def fit_size(
+    width: int, height: int, scale: float = 1.0
+) -> tuple[tuple[int, int] | None, list[str]]:
+    """The size to downscale a `width` x `height` input to (None = keep) and the warnings.
+
+    `scale` (< 1) is an extra user-requested reduction (preview); it adds no warning."""
+    long_side, short_side = max(width, height), min(width, height)
+    k = min(MAX_LONG_SIDE / long_side, MAX_SHORT_SIDE / short_side, 1.0)
+    limit_k = k
+    k *= scale
+    if k >= 1.0:
+        return None, []
+    w, h = max(2, round(width * k / 2) * 2), max(2, round(height * k / 2) * 2)
+    if limit_k >= 1.0:
+        return (w, h), []
+    w0, h0 = max(2, round(width * limit_k / 2) * 2), max(2, round(height * limit_k / 2) * 2)
+    return (w, h), [
+        f"input is {width}x{height}, above the 1920x1080 limit; downscaled to {w0}x{h0}. "
+        "The output video has the downscaled size."
+    ]
+
+
+def _too_long(seconds: float, limit: float) -> str:
+    return (
+        f"the clip is {seconds:.1f} s long; Thunkin handles up to {limit:g} s per job. "
+        f"Cut it first (for example: ffmpeg -i in.mp4 -t {limit:g} -c copy part1.mp4) and run "
+        "the parts one after the other."
+    )
+
+
+def _check_length(frames: int, fps: float, limit: float | None) -> None:
+    if limit is not None and frames > round(limit * fps):
+        raise UserInputError(_too_long(frames / fps, limit))
+
+
+def _check_target(root: Path) -> None:
+    if root.exists() and (not root.is_dir() or any(root.iterdir())):
+        raise UserInputError(f"project directory {root} already exists and is not empty")
 
 
 def _sha256(path: Path) -> str:
@@ -43,43 +87,146 @@ class Project:
     def __init__(self, root: Path, manifest: dict) -> None:
         self.root = root
         self.manifest = manifest
+        self.warnings: list[str] = []  # input-rule warnings from `create` (e.g. downscaled)
 
     # ---- creation / opening -------------------------------------------------------------
 
     @classmethod
-    def create(cls, video_path: str | Path, project_dir: str | Path) -> "Project":
-        """Extract frames and audio from `video_path` into a new project at `project_dir`."""
-        video = Path(video_path)
+    def create(
+        cls,
+        video_path: str | Path,
+        project_dir: str | Path,
+        *,
+        fps: float | None = None,
+        max_seconds: float | None = MAX_SECONDS,
+        scale: float = 1.0,
+    ) -> "Project":
+        """Extract frames and audio from `video_path` into a new project at `project_dir`.
+
+        `video_path` may also be a directory of PNG frames (then `fps` is required). PRD 6.1
+        input rules: clips longer than `max_seconds` (60 s) are refused; frames larger than
+        1920x1080 are downscaled (the warning is in `project.warnings`). `scale` < 1 shrinks the
+        frames further (used for `thunkin run --preview`).
+        """
+        src = Path(video_path)
+        if src.is_dir():
+            return cls.create_from_frames(
+                src, project_dir, fps=fps, max_seconds=max_seconds, scale=scale
+            )
+        if fps is not None:
+            raise UserInputError(
+                "--fps only applies to a directory of PNG frames; a video file has its own rate"
+            )
+        video = src
         root = Path(project_dir)
-        if root.exists() and (not root.is_dir() or any(root.iterdir())):
-            raise UserInputError(f"project directory {root} already exists and is not empty")
+        _check_target(root)
         info = ffmpeg.probe(video)
+        if max_seconds is not None and info.duration_s and info.duration_s > max_seconds + 0.5:
+            raise UserInputError(_too_long(info.duration_s, max_seconds))
+        size, warnings = fit_size(info.width, info.height, scale)
         with atomic_dir(root) as tmp:
             frames_dir = tmp / "source" / "frames"
-            count = ffmpeg.extract_frames(video, frames_dir)
+            count = ffmpeg.extract_frames(video, frames_dir, size)
             if count == 0:
                 raise UserInputError(f"no frames could be decoded from {video}")
+            _check_length(count, info.fps, max_seconds)
             if info.has_audio:
                 ffmpeg.extract_audio(video, tmp / "source" / "audio.wav")
-            for sub in ("shots", "output", "logs"):
-                (tmp / sub).mkdir()
-            manifest = {
-                "schema_version": 1,
-                "source": {
-                    "path": str(video.resolve()),
-                    "sha256": _sha256(video),
-                    "width": info.width,
-                    "height": info.height,
-                    "fps": info.fps,
-                    "frame_count": count,
-                    "has_audio": info.has_audio,
-                },
-                "created_by": f"thunkin {__version__}",
-                "shots": [],
-                "notes": "",
-            }
-            validate("manifest", manifest, where="new manifest")
-            atomic_write_json(tmp / "manifest.json", manifest)
+            w, h = size or (info.width, info.height)
+            proj = cls._finish(
+                tmp, root, str(video.resolve()), _sha256(video), w, h, info.fps, count,
+                info.has_audio,
+            )  # fmt: skip
+        proj.warnings = warnings
+        return proj
+
+    @classmethod
+    def create_from_frames(
+        cls,
+        frames_dir: str | Path,
+        project_dir: str | Path,
+        *,
+        fps: float | None,
+        max_seconds: float | None = MAX_SECONDS,
+        scale: float = 1.0,
+    ) -> "Project":
+        """Create a project from a directory of PNG frames (sorted by natural file name order,
+        renumbered 0..n-1) at `fps`. Same input rules as `create`; there is no audio."""
+        src = Path(frames_dir)
+        root = Path(project_dir)
+        _check_target(root)
+        if fps is None:
+            raise UserInputError(
+                f"{src} is a directory of frames: give the frame rate with --fps (e.g. --fps 24)"
+            )
+        if not 0 < fps <= 240:
+            raise UserInputError(f"--fps must be between 0 and 240, got {fps:g}")
+        files = sorted(
+            (p for p in src.iterdir() if p.is_file() and p.suffix.lower() == ".png"),
+            key=lambda p: [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", p.name)],
+        )
+        if not files:
+            raise UserInputError(f"no .png files found in {src}")
+        _check_length(len(files), fps, max_seconds)
+        with Image.open(files[0]) as im:
+            w0, h0 = im.size
+        size, warnings = fit_size(w0, h0, scale)
+        w, h = size or (w0, h0)
+        digest = hashlib.sha256()
+        with atomic_dir(root) as tmp:
+            frames_out = tmp / "source" / "frames"
+            frames_out.mkdir(parents=True)
+            for i, f in enumerate(files):
+                digest.update(f.name.encode() + _sha256(f).encode())
+                with Image.open(f) as im:
+                    if im.size != (w0, h0):
+                        raise UserInputError(
+                            f"{f.name} is {im.size[0]}x{im.size[1]} but {files[0].name} is "
+                            f"{w0}x{h0}; all frames must have the same size"
+                        )
+                    rgb = im.convert("RGB")
+                    if size is not None:
+                        rgb = rgb.resize(size, Image.Resampling.LANCZOS)
+                    rgb.save(frames_out / frame_name(i))
+            proj = cls._finish(
+                tmp, root, str(src.resolve()), digest.hexdigest(), w, h, float(fps), len(files),
+                False,
+            )  # fmt: skip
+        proj.warnings = warnings
+        return proj
+
+    @classmethod
+    def _finish(
+        cls,
+        tmp: Path,
+        root: Path,
+        path: str,
+        sha: str,
+        width: int,
+        height: int,
+        fps: float,
+        count: int,
+        has_audio: bool,
+    ) -> "Project":
+        for sub in ("shots", "output", "logs"):
+            (tmp / sub).mkdir()
+        manifest = {
+            "schema_version": 1,
+            "source": {
+                "path": path,
+                "sha256": sha,
+                "width": width,
+                "height": height,
+                "fps": fps,
+                "frame_count": count,
+                "has_audio": has_audio,
+            },
+            "created_by": f"thunkin {__version__}",
+            "shots": [],
+            "notes": "",
+        }
+        validate("manifest", manifest, where="new manifest")
+        atomic_write_json(tmp / "manifest.json", manifest)
         return cls(root, manifest)
 
     @classmethod
