@@ -260,3 +260,56 @@ def test_wall_time_s(tmp_path):
     assert M.wall_time_s(path) == 12.25
     with pytest.raises(ValueError):
         M.wall_time_s({"stage": "x"})
+
+
+def test_plate_outside_hole_residual_hand_case():
+    hole = np.zeros((9, 9), np.uint8)
+    hole[4, 4] = (
+        255  # a single-pixel hole; band_px=1 gives the 4-neighbour ring (elliptical 3x3 = plus)
+    )
+    gt = np.full((9, 9, 3), 100, np.uint8)
+    plate = gt.copy()
+    plate[4, 4] = 0  # inside the hole: ignored
+    plate[0, 0] = 0  # far outside the band: ignored
+    plate[3, 4] = (110, 100, 100)  # band pixel, mean abs RGB diff 10/3
+    plate[4, 5] = (100, 100, 130)  # band pixel, 30/3 = 10
+    # band = {(3,4), (5,4), (4,3), (4,5)}: sum of per-pixel diffs = 10/3 + 10 over 4 pixels
+    got = M.plate_outside_hole_residual({0: plate}, {0: gt}, {0: hole}, band_px=1)
+    assert got == pytest.approx((10 / 3 + 10) / 4)
+    # frames with an empty hole are skipped; the mean is over the other frames
+    empty = np.zeros_like(hole)
+    two = M.plate_outside_hole_residual(
+        {0: plate, 1: gt}, {0: gt, 1: gt}, {0: hole, 1: hole}, band_px=1
+    )
+    assert two == pytest.approx((10 / 3 + 10) / 8)
+    assert (
+        M.plate_outside_hole_residual(
+            {0: plate, 1: gt}, {0: gt, 1: gt}, {0: hole, 1: empty}, band_px=1
+        )
+        == got
+    )
+    with pytest.raises(M.NoData):
+        M.plate_outside_hole_residual({1: gt}, {1: gt}, {1: empty})
+    with pytest.raises(M.NoData):  # a hole covering the frame has no band
+        M.plate_outside_hole_residual({0: gt}, {0: gt}, {0: np.full((9, 9), 255, np.uint8)})
+
+
+def test_occluder_spill_hand_case():
+    gt = np.zeros((10, 10), np.uint8)
+    gt[4:6, 4:6] = 255  # 2x2; dilated by 1 px (elliptical, plus-shaped) adds the 8 edge neighbours
+    pred = gt.copy()
+    pred[4, 3] = 255  # edge neighbour: inside the dilation, not spill
+    pred[0, 0] = 255  # spill
+    pred[9, 9] = 255  # spill
+    assert M.occluder_spill({0: pred}, {0: gt}, dilate_px=1) == pytest.approx(2 / 100)
+    assert M.occluder_spill({0: pred}, {0: gt}, dilate_px=0) == pytest.approx(3 / 100)
+    # mean over GT frames: the second frame is perfect; an empty GT frame counts every pixel
+    assert M.occluder_spill({0: pred, 1: gt}, {0: gt, 1: gt}, dilate_px=1) == pytest.approx(1 / 100)
+    assert M.occluder_spill({0: pred}, {0: np.zeros_like(gt)}) == pytest.approx(
+        7 / 100
+    )  # 4 + 3 predicted pixels
+    assert M.occluder_spill({0: gt}, {0: gt}) == 0.0
+    with pytest.raises(ValueError):
+        M.occluder_spill({}, {0: gt})
+    with pytest.raises(M.NoData):
+        M.occluder_spill({0: gt}, {})

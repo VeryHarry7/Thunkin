@@ -24,9 +24,11 @@ targets:
   - {id: segment.iou.main, stage: segment, metric: mask_iou, fixtures: [F01, F02, F03, F04, F05, F09], comparator: ">=", threshold: 0.92}
   - {id: segment.iou.thin, stage: segment, metric: mask_iou, fixtures: [F06], comparator: ">=", threshold: 0.85}
   - {id: segment.boundary.thin, stage: segment, metric: mask_boundary_f, fixtures: [F06], comparator: ">=", threshold: 0.80}
+  - {id: segment.occluder_spill, stage: segment, metric: occluder_spill, fixtures: [F03], comparator: "<=", threshold: 0.001, note: fraction of frame outside the GT occluder dilated 3 px}
 
   - {id: plate.psnr.static, stage: plate, metric: plate_psnr, fixtures: [F01, F04], comparator: ">=", threshold: 32.0, note: dB}
   - {id: plate.psnr.pan, stage: plate, metric: plate_psnr, fixtures: [F02], comparator: ">=", threshold: 28.0, note: dB}
+  - {id: plate.outside_residual, stage: plate, metric: plate_outside_hole_residual, fixtures: [F01, F06], comparator: "<=", threshold: 1.0, note: grey levels in a 4 px band outside the hole}
   - {id: plate.flicker, stage: plate, metric: plate_temporal_flicker, fixtures: [F01, F02], comparator: "<=", threshold: 1.0, note: grey levels}
 
   - id: scale.accuracy

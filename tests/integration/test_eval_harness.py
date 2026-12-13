@@ -16,6 +16,7 @@ from thunkin.eval.runner import FAIL, NOT_RUN, PASS, Report, Result
 from thunkin.eval.selftest import copy_project, install_gt_outputs
 from thunkin.eval.targets import ALL_FIXTURES, load_targets
 from thunkin.io.frames import frame_name
+from thunkin.io.project import Project
 
 SELF_FIXTURES = ["F03", "F04", "F05", "F07", "F08", "F10"]
 """Occlusion with empty GT frames, a shadow, a jump, cropped feet, two shots, a proportions edit."""
@@ -63,8 +64,44 @@ def test_gt_as_output_scores_perfectly(selfcheck):
         for r in report.results:
             if r.value is None or r.metric == "wall_time_s":
                 continue
-            want = {**PERFECT, "occluder_integrity": 1.0, "warp_target_error": 0.0}[r.metric]
+            want = {
+                **PERFECT,
+                "occluder_integrity": 1.0,
+                "warp_target_error": 0.0,
+                "plate_outside_hole_residual": 0.0,
+                "occluder_spill": 0.0,
+            }[r.metric]
             assert r.value == pytest.approx(want, abs=1e-9), (fid, r.metric, r.params, r.value)
+
+
+def test_gt_as_output_scores_zero_spill_and_residual(selfcheck):
+    f03 = selfcheck["F03"][2]
+    spill = [r for r in f03.rows("segment") if r.metric == "occluder_spill"]
+    assert [(r.params, r.value, r.status) for r in spill] == [({"occluder": "o1"}, 0.0, PASS)]
+    for fid, (_, _, report) in selfcheck.items():
+        rows = [r for r in report.rows("plate") if r.metric == "plate_outside_hole_residual"]
+        assert [r.value for r in rows] == [0.0], fid
+
+
+def test_synthetic_spill_fails_the_target(selfcheck, tmp_path):
+    """GT occluder plus a 40x120 rectangle beside the pillar (the house wall) in every frame."""
+    project, gt, _ = selfcheck["F03"]
+    mut = copy_project(project.root, tmp_path / "F03")
+    proj = Project.open(mut)
+    occ = proj.read_masks("s001", "c1", kind="occluders", occ_id="o1")
+    spilled = {}
+    for t, m in occ.items():
+        m = m.copy()
+        m[60:180, 390:430] = 255  # pillar spans x 225-375; 390 is beyond its 3 px dilation
+        spilled[t] = m
+    proj.write_masks("s001", "c1", spilled, kind="occluders", occ_id="o1")
+    report = evaluate(mut, gt, stages=["segment"])
+    (row,) = [r for r in report.rows("segment") if r.metric == "occluder_spill"]
+    h, w = occ[0].shape
+    assert row.value == pytest.approx(40 * 120 / (h * w))  # 0.0208
+    assert row.status == FAIL and row.threshold == 0.001
+    with pytest.raises(AssertionError, match="occluder_spill"):
+        assert_targets(report, "segment", ["F03"])
 
 
 def test_cropped_feet_are_not_applicable_not_an_error(selfcheck):
@@ -129,6 +166,7 @@ def test_assert_targets_rejects_vacuous_stage(fixture_set):
 def test_missing_outputs_report_not_run_not_perfect(fixture_set):
     report = evaluate(fixture_set.project_dir("F01"), fixture_set.gt_dir("F01"), stages=["plate"])
     assert [(r.metric, r.status, r.value) for r in report.results] == [
+        ("plate_outside_hole_residual", NOT_RUN, None),
         ("plate_psnr", NOT_RUN, None),
         ("plate_temporal_flicker", NOT_RUN, None),
     ]

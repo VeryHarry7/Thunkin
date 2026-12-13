@@ -7,6 +7,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from thunkin.eval.regions import dilate
+
 
 def shot_boundary_f1(
     detected: Iterable[int], expected: Iterable[int], *, tolerance: int = 1
@@ -170,6 +172,41 @@ def plate_psnr(
         scores.append(PSNR_CAP_DB if mse == 0 else min(PSNR_CAP_DB, 10 * np.log10(255.0**2 / mse)))
     if not scores:
         raise NoData("plate_psnr: the hole is empty in every frame")
+    return float(np.mean(scores))
+
+
+def plate_outside_hole_residual(
+    plate: Mapping[int, np.ndarray],
+    gt_background: Mapping[int, np.ndarray],
+    hole: Mapping[int, np.ndarray],
+    *,
+    band_px: int = 4,
+) -> float:
+    """Mean absolute plate error in a band just outside the hole (catches ghost outlines).
+
+    With H_t the recorded hole and B_t = dilate(H_t, band_px) AND NOT H_t the ring of pixels at
+    most `band_px` away from it (elliptical dilation, as `regions.dilate`):
+
+        R_t = mean over B_t and RGB channels of |plate_t - gt_t|     (0-255 scale)
+        plate_outside_hole_residual = mean over frames with non-empty H_t and B_t of R_t
+
+    `plate_psnr` and `plate_temporal_flicker` look only inside the hole, so character pixels
+    (anti-aliased outline) left in the plate by a too-small margin score perfectly there; they
+    lie in this band. A faithful plate is the source outside the hole, so it scores about 0.
+    """
+    scores = []
+    for t, h in hole.items():
+        h = h > 0
+        if not h.any():
+            continue
+        band = dilate(h, band_px) & ~h
+        if not band.any():
+            continue
+        p = np.asarray(_need(plate, t, "plate_outside_hole_residual plate"), dtype=np.float64)
+        g = np.asarray(_need(gt_background, t, "plate_outside_hole_residual gt"), dtype=np.float64)
+        scores.append(float(np.mean(np.abs(p[band] - g[band]))))
+    if not scores:
+        raise NoData("plate_outside_hole_residual: no frame has a band outside a non-empty hole")
     return float(np.mean(scores))
 
 
@@ -384,3 +421,34 @@ def wall_time_s(log: str | Path | Mapping) -> float:
         return float(doc["timings_s"]["total_s"])
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError("wall_time_s: log has no timings_s.total_s") from exc
+
+
+def occluder_spill(
+    pred_occluder_masks: Mapping[int, np.ndarray],
+    gt_occluder_masks: Mapping[int, np.ndarray],
+    *,
+    dilate_px: int = 3,
+) -> float:
+    """Predicted-occluder area outside the GT occluder, as a frame fraction, mean over frames.
+
+    With P_t the predicted and G_t the GT occluder mask and D_t = dilate(G_t, dilate_px)
+    (elliptical, as `regions.dilate`; an empty G_t stays empty):
+
+        S_t = |P_t AND NOT D_t| / (H * W)
+        occluder_spill = mean over the frames of `gt_occluder_masks` of S_t
+
+    `occluder_integrity` scores only pixels inside the GT occluder, so a predicted occluder that
+    spreads onto the background (and is re-layered over the character) passes it; this catches
+    that. 0.0 is perfect; 0.001 is 0.1 percent of the frame. `pred_occluder_masks` must contain
+    every GT frame.
+    """
+    scores = []
+    for t, g in gt_occluder_masks.items():
+        p = np.asarray(_need(pred_occluder_masks, t, "occluder_spill prediction")) > 0
+        allowed = dilate(np.asarray(g), dilate_px)
+        if p.shape != allowed.shape:
+            raise ValueError(f"occluder_spill: frame {t} shape {p.shape} != {allowed.shape}")
+        scores.append(np.count_nonzero(p & ~allowed) / p.size)
+    if not scores:
+        raise NoData("occluder_spill: no ground-truth frames")
+    return float(np.mean(scores))
