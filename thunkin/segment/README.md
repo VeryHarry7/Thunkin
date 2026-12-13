@@ -73,10 +73,16 @@ fills, each part bounded by a dark outline, character colours different from the
 Outlines are found from luma alone (pixels at least half covered by a thin dark line), which
 survives H.264 chroma subsampling and ignores wide dark areas like shadows. On the prompted
 frame it flood-fills the clicked part, then absorbs every outline-bounded flat region across
-the outline (the other parts); their colours become the palette. Each next frame keeps
+the outline (the other parts); their colours become the palette. A region is not absorbed if
+it is much noisier than the clicked part (textured background) or if it is in a new colour that
+covers more than 4x its area away from the figure (grass, paving, ground). Each next frame keeps
 palette-coloured pixels near the previous mask plus attached outline pixels. When the
 character disappears (full occlusion) the search window grows until it is re-acquired.
-`target="occluder"` keys only the clicked colours; `target="shadow"` compares against a
+With a negative click on another figure that shares a colour with the character (skin), that
+figure is learned and tracked too, as a rival; pieces both claim go to the figure whose own
+pixels border them more (the shirt an arm hangs from). Frames are median-filtered against
+compression noise only when the clicked fill is noisy (`denoise="auto"`), so lossless frames
+keep 1 px outlines. `target="occluder"` keys only the clicked colours; `target="shadow"` compares against a
 temporal-median background (static camera only). All tuning parameters are constructor
 kwargs, recorded in the stage log.
 
@@ -110,13 +116,43 @@ raises `BackendUnavailable`; it never falls back to CPU.
 
 ## Measured results
 
+### WP-01 fixtures (colorkey)
+
+`tests/integration/test_segment_fixtures.py`: each fixture project, segmented from its default
+`prompts.json` (one click on the torso; F09 adds a negative click on the other figure, F03 an
+occluder click, F04 a shadow click), scored by `thunkin.eval.evaluate(..., stages=["segment"])`
+and checked with `assert_targets`. Seed 0, same machine as below; time = whole stage, all shots.
+
+| Fixture | mask_iou | mask_boundary_f | Target | Result | Stage time |
+|---|---|---|---|---|---|
+| F01 walk_static | 0.9877 | 0.9959 | IoU >= 0.92 | pass | 2.1 s |
+| F02 walk_pan | 0.9707 | 0.9903 | IoU >= 0.92 | pass | 2.2 s |
+| F03 occluded | 0.9530 | 0.9771 | IoU >= 0.92 | pass | 6.7 s |
+| F04 shadow | 0.9838 | 0.9946 | IoU >= 0.92 | pass | 4.8 s |
+| F05 jump | 0.9858 | 0.9918 | IoU >= 0.92 | pass | 2.0 s |
+| F06 thin_limbs | 0.5773 | 0.5664 | IoU >= 0.85, F >= 0.80 | **fail (exempt)** | 1.4 s |
+| F09 two_figures | 0.9412 | 0.9499 | IoU >= 0.92 | pass | 3.6 s |
+
+Before the background guards (texture and background colour) colorkey absorbed paving slabs
+(F04, IoU 0.164) and ground (F03, 0.078); before rival tracking it kept the second figure's head
+and arms after the crossing in F09 (0.835); before `denoise="auto"` it lost F06's 1 px outlines
+(0.479). F06 is exempt for colorkey (WP-03 brief): its limbs are 3 px strokes in a field of
+similar thin strokes of nearly the same colour, so colour keying finds the head and torso but
+not the limbs. F09 recovers after the crossing, but the 4–6 crossing frames themselves score
+0.18–0.67. sam2 was not run on the fixtures (see below).
+
+### WP-03 synthetic clips
+
 Machine: 4 CPU cores, 15 GB RAM, no GPU, Python 3.13. Clips: WP-03's synthetic clips
 (`tests/segment_synth.py`, 640x360, H.264-encoded then decoded through `Project.create`, seed
 0): `baseline` (48 frames, walk + soft shadow), `occluded` (64 frames, fully hidden behind a
 pillar for 15 frames), `two_figures` (48 frames, a second figure crosses in front),
-`thin_limbs` (48 frames, 3 px limbs, busy background). These stand in for F01/F04, F03, F09
-and F06; the real fixture set (WP-01) was not available. Targets: IoU >= 0.92 (F01–F05, F09),
-IoU >= 0.85 and boundary F >= 0.80 (F06).
+`thin_limbs` (48 frames, 3 px limbs, busy background). They were built before the WP-01
+fixtures existed and are kept as extra cases (H.264 noise, which the fixture projects do not
+have: their frames are lossless renders). Targets: IoU >= 0.92 (F01–F05, F09), IoU >= 0.85 and
+boundary F >= 0.80 (F06). Boundary F is WP-12's `mask_boundary_f` (2 px tolerance); the sam2
+rows were scored before the merge with WP-03's own boundary F, which matched it to within
+0.007 on the colorkey rows.
 
 Columns: median = 3-frame temporal median; FP px = predicted pixels on frames where the
 character is fully hidden (must be 0); char s = backend time for the character masks; total s
@@ -127,26 +163,26 @@ positive click on the head at frame 28, where they overlap.
 
 | Backend | Seed | Clip | Median | IoU | Boundary F | FP px | char s | total s | Other masks (IoU) |
 |---|---|---|---|---|---|---|---|---|---|
-| colorkey | 0 | baseline | off | 0.9615 | 0.9575 | 0 | 0.974 | 2.803 | shadow 0.824 |
-| colorkey | 0 | baseline | on | 0.9251 | 0.9086 | 0 | 0.891 | 2.821 | shadow 0.771 |
-| colorkey | 0 | occluded | off | 0.9287 | 0.9571 | 0 | 1.03 | 2.105 | occluders/o1 0.924 |
-| colorkey | 0 | occluded | on | 0.9083 | 0.9282 | 0 | 1.03 | 2.281 | occluders/o1 0.926 |
-| colorkey | 0 | two_figures | off | 0.9323 | 0.9251 | 0 | 0.982 | 1.145 | - |
-| colorkey | 0 | two_figures +corrective | off | 0.9342 | 0.9272 | 0 | 1.273 | 1.433 | - |
-| colorkey | 0 | two_figures | on | 0.9020 | 0.8864 | 0 | 1.068 | 1.352 | - |
-| colorkey | 0 | two_figures +corrective | on | 0.9050 | 0.8920 | 0 | 1.329 | 1.605 | - |
-| colorkey | 0 | thin_limbs | off | 0.9093 | 0.9189 | 0 | 0.926 | 1.104 | - |
-| colorkey | 0 | thin_limbs | on | 0.8542 | 0.8011 | 0 | 0.937 | 1.241 | - |
-| colorkey | 1 | baseline | off | 0.9735 | 0.9931 | 0 | 1.008 | 2.816 | shadow 0.804 |
-| colorkey | 1 | baseline | on | 0.9367 | 0.9385 | 0 | 0.963 | 2.848 | shadow 0.755 |
-| colorkey | 1 | occluded | off | 0.9215 | 0.9520 | 0 | 1.181 | 2.583 | occluders/o1 0.907 |
-| colorkey | 1 | occluded | on | 0.9014 | 0.9222 | 0 | 1.133 | 2.654 | occluders/o1 0.910 |
-| colorkey | 1 | two_figures | off | 0.9330 | 0.9245 | 0 | 0.994 | 1.171 | - |
-| colorkey | 1 | two_figures +corrective | off | 0.9349 | 0.9269 | 0 | 1.291 | 1.49 | - |
-| colorkey | 1 | two_figures | on | 0.9023 | 0.8849 | 0 | 1.024 | 1.309 | - |
-| colorkey | 1 | two_figures +corrective | on | 0.9053 | 0.8908 | 0 | 1.268 | 1.542 | - |
-| colorkey | 1 | thin_limbs | off | 0.9339 | 0.9341 | 0 | 0.94 | 1.126 | - |
-| colorkey | 1 | thin_limbs | on | 0.8775 | 0.8126 | 0 | 0.979 | 1.268 | - |
+| colorkey | 0 | baseline | off | 0.9615 | 0.9571 | 0 | 1.043 | 2.949 | shadow 0.824 |
+| colorkey | 0 | baseline | on | 0.9251 | 0.9025 | 0 | 0.963 | 2.913 | shadow 0.771 |
+| colorkey | 0 | occluded | off | 0.9287 | 0.9564 | 0 | 1.162 | 2.709 | occluders/o1 0.924 |
+| colorkey | 0 | occluded | on | 0.9083 | 0.9227 | 0 | 1.438 | 3.168 | occluders/o1 0.926 |
+| colorkey | 0 | two_figures | off | 0.9323 | 0.9226 | 0 | 1.204 | 1.424 | - |
+| colorkey | 0 | two_figures +corrective | off | 0.9342 | 0.9247 | 0 | 1.55 | 1.755 | - |
+| colorkey | 0 | two_figures | on | 0.9020 | 0.8784 | 0 | 1.198 | 1.547 | - |
+| colorkey | 0 | two_figures +corrective | on | 0.9050 | 0.8841 | 0 | 1.537 | 1.851 | - |
+| colorkey | 0 | thin_limbs | off | 0.9093 | 0.9166 | 0 | 1.023 | 1.263 | - |
+| colorkey | 0 | thin_limbs | on | 0.8542 | 0.7959 | 0 | 0.987 | 1.337 | - |
+| colorkey | 1 | baseline | off | 0.9735 | 0.9925 | 0 | 1.032 | 2.867 | shadow 0.804 |
+| colorkey | 1 | baseline | on | 0.9367 | 0.9324 | 0 | 1.103 | 3.101 | shadow 0.755 |
+| colorkey | 1 | occluded | off | 0.9215 | 0.9507 | 0 | 1.162 | 2.347 | occluders/o1 0.907 |
+| colorkey | 1 | occluded | on | 0.9014 | 0.9163 | 0 | 1.172 | 2.458 | occluders/o1 0.910 |
+| colorkey | 1 | two_figures | off | 0.9330 | 0.9220 | 0 | 1.179 | 1.377 | - |
+| colorkey | 1 | two_figures +corrective | off | 0.9349 | 0.9244 | 0 | 1.409 | 1.57 | - |
+| colorkey | 1 | two_figures | on | 0.9023 | 0.8771 | 0 | 1.164 | 1.404 | - |
+| colorkey | 1 | two_figures +corrective | on | 0.9053 | 0.8829 | 0 | 1.388 | 1.625 | - |
+| colorkey | 1 | thin_limbs | off | 0.9339 | 0.9327 | 0 | 0.993 | 1.177 | - |
+| colorkey | 1 | thin_limbs | on | 0.8775 | 0.8085 | 0 | 0.972 | 1.264 | - |
 | sam2 | 0 | baseline | off | 0.9716 | 0.9970 | 0 | 290.013 | 568.209 | shadow 0.759 |
 | sam2 | 0 | occluded | off | 0.9451 | 0.9938 | 0 | 140.5 | 265.399 | occluders/o1 0.151 |
 | sam2 | 0 | two_figures | off | 0.9666 | 0.9911 | 0 | 89.089 | 89.518 | - |
@@ -182,8 +218,8 @@ reported.
 ## Known limitations
 
 - **colorkey is fixture-only.** It needs flat fills, dark outlines and character colours that
-  differ from the background near the character. Background blobs in a palette colour that
-  touch the character are absorbed (seen on the busy `thin_limbs` background).
+  differ from the background. Background blobs in a palette colour that touch the character are
+  absorbed (seen on the busy `thin_limbs` background).
 - colorkey cannot tell whose outline a shared outline is: where another figure or an occluder
   touches the character, a 1–3 px band of the other's outline is often included. Occluder
   subtraction removes it for clicked occluders; for crossing figures it costs about 0.3 IoU on
@@ -205,5 +241,12 @@ reported.
   segmented one course only (occluder IoU 0.151). Occluders need several clicks with sam2.
 - sam2 shadow masks follow the clicked dark region; soft shadow edges are thresholded by the
   model, not by `shadow_threshold` (that parameter is colorkey only).
-- The real fixture set (F01–F06, F09) was not available; all numbers are on WP-03's own
-  synthetic clips. Neither backend has been run on real footage.
+- colorkey fails F06 (IoU 0.5773, boundary F 0.5664; exempt per the WP-03 brief): thin limbs
+  in clutter of the same colour family are not keyed.
+- sam2 has not been run on the WP-01 fixtures (CPU time, about 2–6 s per frame); its numbers
+  are on WP-03's synthetic clips only. Neither backend has been run on real footage.
+- Corrective clicks placed while two figures overlap heavily make colorkey worse: on
+  `two_figures` (seed 0, shot IoU 0.9323 without them) the clip's automatic click pair moved
+  to frame 30, 32 or 34 gave 0.8676, 0.7867 and 0.8665; at frame 28 it gives 0.9342. The
+  automatic positions may land on the other figure there, so part of this may be a bad click.
+  Click where the figures are apart.
