@@ -65,3 +65,6 @@ Treated as one shot in v1. Revisit if real clips show it matters.
 
 ### O6. Licensing of chosen models
 Each WP records the license of each backend. If a strong candidate has a non-commercial license, the worker records it as "evaluated, not shippable" and ships the best permissively licensed alternative.
+
+### O7. Plate evaluation cannot see a ghost outline outside the hole
+`plate_psnr` and `plate_temporal_flicker` are computed inside the hole, so a too-small `margin_px` that leaves anti-aliased outline pixels in the plate scores perfectly. WP-04 showed this at margin 0 on F01. Proposed fix: add a `plate_outside_hole_residual` metric (mean abs diff between plate and `gt/background` in a 4 px band outside the recorded hole; target ≤ 1.0 on F01/F06) to the harness. Owner: WP-07 or a small WP-12 follow-up. Until then, reviewers look at the plate contact sheets.
