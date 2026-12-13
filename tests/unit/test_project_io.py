@@ -315,7 +315,6 @@ def test_cli_init_and_stubs(tiny_video, tmp_path):
         "composite",
         "cleanup",
         "render",
-        "eval",
         "run",
     ):
         res = runner.invoke(app, [cmd])

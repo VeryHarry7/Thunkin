@@ -199,6 +199,145 @@ def fixtures_generate(
     typer.echo(f"generated {len(fs.ids)} fixtures in {fs.seconds:.1f} s")
 
 
+eval_app = typer.Typer(
+    help="Evaluation harness: metrics vs targets, contact sheets.", no_args_is_help=True
+)
+app.add_typer(eval_app, name="eval")
+
+
+def _fixture_root(fixtures: str, work: Path) -> Path:
+    """`all` generates (or reuses) the fixture set under `work`; anything else is a directory."""
+    if fixtures != "all":
+        root = Path(fixtures)
+        if not root.is_dir():
+            typer.echo(f"error: fixtures directory {root} does not exist", err=True)
+            raise typer.Exit(1)
+        return root
+    if not (work / "fixtures.json").is_file():
+        from thunkin.fixtures.export import generate
+
+        generate(work)
+    return work
+
+
+@eval_app.command("run")
+def eval_run(
+    fixtures: Annotated[
+        str,
+        typer.Option(
+            help="Directory of fixtures (from `thunkin fixtures generate`), or `all` to "
+            "generate/reuse the full set under --work."
+        ),
+    ] = "all",
+    out: Annotated[
+        Path | None, typer.Option(help="Report path (default reports/<date>.md).")
+    ] = None,
+    only: Annotated[
+        str | None, typer.Option(help="Comma-separated fixture ids, e.g. F01,F03.")
+    ] = None,
+    stages: Annotated[
+        str | None, typer.Option(help="Comma-separated stages to evaluate (default: all).")
+    ] = None,
+    work: Annotated[Path, typer.Option(help="Where `--fixtures all` keeps the fixtures.")] = Path(
+        ".thunkin_fixtures"
+    ),
+    sheets: Annotated[
+        bool, typer.Option(help="Also write contact sheets next to the report.")
+    ] = True,
+    gt_as_outputs: Annotated[
+        bool,
+        typer.Option(
+            "--gt-as-outputs",
+            help="Harness self-check: first copy each fixture's ground truth in as if it were "
+            "stage output (into a scratch copy under --work); every score should be perfect.",
+        ),
+    ] = False,
+) -> None:
+    """Evaluate fixture projects against their ground truth and write a Markdown report.
+
+    Exits 1 if any target fails or errors; stages that have not run are reported as "not run".
+    """
+    import datetime
+
+    from thunkin.eval.runner import evaluate, fixture_dirs
+    from thunkin.eval.sheets import contact_sheets
+
+    root = _fixture_root(fixtures, work)
+    want = {o.strip().upper() for o in only.split(",")} if only else None
+    stage_list = [s.strip() for s in stages.split(",")] if stages else None
+    out = out or Path("reports") / f"{datetime.date.today().isoformat()}.md"
+    dirs = [d for d in fixture_dirs(root) if want is None or d.name.split("_")[0].upper() in want]
+    if not dirs:
+        typer.echo(f"error: no fixtures found in {root}", err=True)
+        raise typer.Exit(1)
+    try:
+        from thunkin.eval.runner import Report
+
+        report = Report()
+        scratch = work / "gt_as_outputs"
+        sheet_root = root
+        if gt_as_outputs:
+            from thunkin.eval.selftest import copy_project, install_gt_outputs
+
+            sheet_root = scratch
+        for d in dirs:
+            project = d / "project"
+            if gt_as_outputs:
+                project = scratch / d.name / "project"
+                if not project.exists():
+                    copy_project(d / "project", project)
+                    install_gt_outputs(project, d / "gt", with_proportions=d.name.startswith("F10"))
+                (scratch / d.name / "gt").unlink(missing_ok=True)
+                (scratch / d.name / "gt").symlink_to((d / "gt").resolve())
+            report = report.merge(evaluate(project, d / "gt", stage_list))
+        sheet_paths: list[Path] = []
+        if sheets:
+            sheet_dir = out.with_suffix("")
+            sheet_paths = contact_sheets(sheet_root, sheet_dir, want)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        rel = [Path(p.parent.name) / p.name for p in sheet_paths]
+        out.write_text(report.to_markdown(sheets=rel), encoding="utf-8")
+    except ThunkinError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    c = report.counts()
+    typer.echo(
+        f"{out}: {c['pass']} pass, {c['fail']} fail, {c['error']} error, "
+        f"{c['not_run']} not run, {c['info']} info"
+    )
+    if c["fail"] or c["error"]:
+        raise typer.Exit(1)
+
+
+@eval_app.command("sheet")
+def eval_sheet(
+    fixtures: Annotated[
+        str, typer.Option(help="Directory of fixtures, or `all` (see `eval run`).")
+    ] = "all",
+    out: Annotated[Path, typer.Option(help="Directory for the PNG sheets.")] = Path(
+        "reports/sheets"
+    ),
+    only: Annotated[str | None, typer.Option(help="Comma-separated fixture ids.")] = None,
+    work: Annotated[Path, typer.Option(help="Where `--fixtures all` keeps the fixtures.")] = Path(
+        ".thunkin_fixtures"
+    ),
+) -> None:
+    """Write one contact sheet per fixture: source, mask, plate and composite for 3 frames.
+
+    Panels whose stage output does not exist are grey placeholders naming the missing stage.
+    """
+    from thunkin.eval.sheets import contact_sheets
+
+    root = _fixture_root(fixtures, work)
+    want = {o.strip().upper() for o in only.split(",")} if only else None
+    paths = contact_sheets(root, out, want)
+    for p in paths:
+        typer.echo(str(p))
+    if not paths:
+        typer.echo(f"error: no fixtures found in {root}", err=True)
+        raise typer.Exit(1)
+
+
 def _stub(name: str, help_text: str) -> None:
     def command() -> None:
         typer.echo("not implemented in this build", err=True)
@@ -215,7 +354,6 @@ for _name, _help in [
     ("composite", "Composite edited layers over the plate (not implemented in this build)."),
     ("cleanup", "Run the optional cleanup pass (not implemented in this build)."),
     ("render", "Encode edited frames to a video (not implemented in this build)."),
-    ("eval", "Run the evaluation harness (not implemented in this build)."),
     ("run", "Run every stage end to end (not implemented in this build)."),
 ]:
     _stub(_name, _help)
