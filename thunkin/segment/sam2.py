@@ -15,6 +15,19 @@ SAM 2 interactive demo: a corrective negative click alone then removes a wrong p
 starting from nothing. Then the session steps forward and backward from that frame over the
 frames it owns, with the model's memory of every prompted frame available throughout.
 
+One-click expansion (`one_click`): a single positive click on a flat-shaded figure is
+ambiguous, and SAM 2 on its own keeps the clicked part (WP-03 measured IoU 0.13 from one torso
+click). On the FIRST prompted frame, when it carries exactly one positive click, the backend
+asks the image model for its three candidate masks and keeps the largest plausible one
+(`expand.py`), then starts the video session from it:
+- "mask" (default): the chosen candidate is the session's mask prompt on that frame;
+- "box": the click (and any negative clicks) plus the candidate's padded bounding box;
+- "off": the clicks alone, as in WP-03.
+Several positive clicks, every later (corrective) prompted frame, and shadow clicks
+(`target="shadow"`) are passed as clicks unchanged: a shadow lies on a larger surface, and the
+largest plausible candidate for a shadow click on F04 was the floor (shadow IoU 0.013).
+The choice is kept in `last_expansion` for the stage log.
+
 Prompts and masks are in full-resolution pixel coordinates: the processor rescales the clicks
 to the model's 1024x1024 input and the masks back to the frame size.
 """
@@ -30,6 +43,7 @@ import numpy as np
 
 from thunkin import registry
 from thunkin.errors import BackendUnavailable
+from thunkin.segment.expand import Plausibility, box_from_mask, choose_candidate, wants_expansion
 from thunkin.segment.propagation import plan
 from thunkin.types import FrameSource, Mask, PointPrompt
 
@@ -113,6 +127,9 @@ def weights_path(variant: str = "tiny", *, download: bool = False) -> Path:
     return path
 
 
+ONE_CLICK_MODES = ("mask", "box", "off")
+
+
 @registry.register("segment", "sam2")
 class Sam2Segmenter:
     """SAM 2.1 video segmenter (see module docstring).
@@ -121,8 +138,12 @@ class Sam2Segmenter:
     variant:     "tiny" (default, fastest on CPU) or "small".
     download:    fetch the pinned weights if they are not cached (never in tests).
     threshold:   mask logit threshold (0.0 = probability 0.5).
-    target:      accepted for interface parity with colorkey ("object", "occluder", "shadow");
-                 SAM 2 treats them all the same way.
+    target:      "object", "occluder" or "shadow" (interface parity with colorkey). SAM 2
+                 segments them the same way, except that shadows are never expanded.
+    one_click:   "mask" (default), "box" or "off": how a lone positive click on the first
+                 prompted frame is expanded to the whole character (module docstring).
+    max_area_frac, max_border_frac, min_main_frac: plausibility limits for the expansion
+                 candidates (`expand.Plausibility`).
     """
 
     name = "sam2"
@@ -136,10 +157,14 @@ class Sam2Segmenter:
         threshold: float = 0.0,
         target: str = "object",
         dtype: str = "float32",
+        one_click: str = "mask",
+        max_area_frac: float = 0.5,
+        max_border_frac: float = 0.25,
+        min_main_frac: float = 0.9,
     ) -> None:
         try:
             import torch
-            from transformers import Sam2VideoModel, Sam2VideoProcessor
+            from transformers import Sam2Model, Sam2Processor, Sam2VideoModel, Sam2VideoProcessor
         except ImportError as exc:
             raise BackendUnavailable(f"sam2 needs torch and transformers; {INSTALL_HINT}") from exc
         if device.startswith("cuda") and not torch.cuda.is_available():
@@ -148,6 +173,11 @@ class Sam2Segmenter:
             raise BackendUnavailable("sam2: device 'mps' requested but MPS is not available")
         if target not in ("object", "occluder", "shadow"):
             raise ValueError(f"target must be 'object', 'occluder' or 'shadow', got {target!r}")
+        if one_click not in ONE_CLICK_MODES:
+            raise ValueError(f"one_click must be one of {ONE_CLICK_MODES}, got {one_click!r}")
+        self.one_click = one_click
+        self.limits = Plausibility(max_area_frac, max_border_frac, min_main_frac)
+        self.last_expansion: dict[str, Any] | None = None
         self.device = device
         self.variant = variant
         self.threshold = threshold
@@ -159,6 +189,10 @@ class Sam2Segmenter:
         self.version = f"{MODELS[variant]['repo']}@{MODELS[variant]['revision'][:12]}"
         self._processor = Sam2VideoProcessor.from_pretrained(path)
         self._model = Sam2VideoModel.from_pretrained(path).to(device, dtype=self._dtype).eval()
+        self._image_model: Any = None
+        if one_click != "off" and target != "shadow":  # same checkpoint, image head: 3 candidates
+            self._image_processor = Sam2Processor.from_pretrained(path)
+            self._image_model = Sam2Model.from_pretrained(path).to(device, dtype=self._dtype).eval()
 
     def params(self) -> dict:
         return {
@@ -167,11 +201,62 @@ class Sam2Segmenter:
             "threshold": self.threshold,
             "target": self.target,
             "dtype": self.dtype_name,
+            "one_click": self.one_click,
+            **self.limits.as_dict(),
         }
+
+    def candidates(
+        self, frame: np.ndarray, clicks: Sequence[PointPrompt]
+    ) -> tuple[list[np.ndarray], list[float]]:
+        """The image model's three candidate masks (bool, full resolution) and their predicted
+        IoU scores for the clicks on one frame."""
+        torch = self._torch
+        proc = self._image_processor
+        inputs = proc(
+            images=frame,
+            input_points=[[[[float(c.x), float(c.y)] for c in clicks]]],
+            input_labels=[[[int(c.label) for c in clicks]]],
+            return_tensors="pt",
+        ).to(self.device)
+        if "pixel_values" in inputs:
+            inputs["pixel_values"] = inputs["pixel_values"].to(self._dtype)
+        with torch.inference_mode():
+            res = self._image_model(**inputs, multimask_output=True)
+        ms = proc.post_process_masks(
+            res.pred_masks.float().cpu(),
+            inputs["original_sizes"].cpu(),
+            mask_threshold=self.threshold,
+        )[0][0]
+        masks = [np.asarray(m.numpy(), dtype=bool) for m in ms]
+        scores = [float(v) for v in res.iou_scores[0, 0].float().cpu().numpy()]
+        return masks, scores
+
+    def expand(self, frame: np.ndarray, clicks: Sequence[PointPrompt]) -> np.ndarray | None:
+        """The chosen whole-character candidate for a one-click frame, or None when expansion
+        is off or does not apply. Records the decision in `last_expansion`."""
+        if self.one_click == "off" or self.target == "shadow" or not wants_expansion(clicks):
+            return None
+        masks, scores = self.candidates(frame, clicks)
+        idx, infos, found = choose_candidate(masks, scores, clicks, self.limits)
+        self.last_expansion = {
+            "frame": clicks[0].frame,
+            "mode": self.one_click,
+            "chosen": idx,
+            "plausible_found": found,
+            "candidates": [
+                {"area_px": c.area_px, "score": round(c.score, 4), "reasons": list(c.reasons)}
+                for c in infos
+            ],
+        }
+        if not found:
+            log.warning("sam2 one-click expansion: no plausible candidate, keeping the model's")
+        log.info("sam2 one-click expansion: %s", self.last_expansion)
+        return masks[idx]
 
     def segment(self, frames: FrameSource, prompts: Sequence[PointPrompt]) -> dict[int, Mask]:
         """A 0/255 mask for every frame of `frames`, keyed by global frame index."""
         torch = self._torch
+        self.last_expansion = None
         span = frames.frame_range()
         runs = plan(span, prompts)
         start = span.start_frame
@@ -198,12 +283,20 @@ class Sam2Segmenter:
                         step(t)
                 pts = [[[float(c.x), float(c.y)] for c in run.prompts]]
                 labels = [[int(c.label) for c in run.prompts]]
+                chosen = (
+                    None if tracked_to is not None else self.expand(video[p - start], run.prompts)
+                )
+                inputs: dict[str, Any] = {
+                    "obj_ids": 1,
+                    "input_points": [pts],
+                    "input_labels": [labels],
+                }
+                if chosen is not None and self.one_click == "mask":
+                    inputs = {"obj_ids": [1], "input_masks": [chosen]}
+                elif chosen is not None and self.one_click == "box":
+                    inputs["input_boxes"] = [[box_from_mask(chosen)]]
                 self._processor.add_inputs_to_inference_session(
-                    inference_session=session,
-                    frame_idx=p - start,
-                    obj_ids=1,
-                    input_points=[pts],
-                    input_labels=[labels],
+                    inference_session=session, frame_idx=p - start, **inputs
                 )
                 out[p] = step(p)
                 for t in run.forward():
