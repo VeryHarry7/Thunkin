@@ -232,6 +232,11 @@ def render(name: str, seed: int = 0) -> Clip:
     cx, cy = figs_a[prompt_frame].torso_centre()
     prompts: dict = {"character": [{"frame": prompt_frame, "x": cx, "y": cy, "label": 1}]}
     extras: dict = {}
+    # Whole-figure prompt for part-ambiguous models (SAM 2): one click on the torso alone can
+    # select only the arm or torso. Adds head and (thick legs only) upper-leg clicks.
+    whole = [{"frame": prompt_frame, "x": cx, "y": GROUND - 96, "label": 1}]
+    if not busy:
+        whole.append({"frame": prompt_frame, "x": cx, "y": GROUND - 30, "label": 1})
     if name == "baseline":
         f = figs_a[prompt_frame]
         prompts["shadow"] = [{"frame": prompt_frame, "x": int(f.x + 30), "y": GROUND, "label": 1}]
@@ -249,6 +254,7 @@ def render(name: str, seed: int = 0) -> Clip:
             {"frame": t, "x": ax, "y": ay, "label": 1},
         ]
         prompts["character"].append({"frame": prompt_frame, "x": 500 - 30, "y": cy, "label": 0})
+    extras["whole_prompts"] = {**prompts, "character": prompts["character"] + whole}
     return Clip(name, frames, gt, prompts, extras)
 
 

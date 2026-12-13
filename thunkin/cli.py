@@ -185,8 +185,10 @@ def segment_add_click(
 ) -> None:
     """Save one click to prompts.json and (by default) re-track the shot.
 
-    Clicks on several frames are all used: each frame of the shot follows the clicks on the
-    nearest clicked frame. Add a click on a later frame to fix tracking from there on.
+    Click two or three clearly different parts of the character (head, body, legs): with the
+    sam2 backend a single click often selects only the part you clicked. Clicks on several
+    frames are all used: each frame of the shot follows the clicks on the nearest clicked
+    frame. Add a click on a later frame to fix tracking from there on.
     """
     from thunkin.segment.prompts import add_click
     from thunkin.types import PointPrompt
