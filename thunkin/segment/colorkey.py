@@ -13,7 +13,10 @@ Object mode (`target="object"`, the character), on each prompted frame:
      fill pixel if it landed on an outline: the clicked part.
   2. Grow: absorb outline pixels geodesically attached to the mask, then any flat region just
      across the outline whose own border is mostly outline: the other parts. Regions under
-     negative clicks, and their colours, are never absorbed.
+     negative clicks, and their colours, are never absorbed; nor are regions much noisier
+     than the clicked part (textured background: `texture_floor + texture_factor x` the
+     clicked part's colour std) or, for a colour not yet in the palette, regions whose colour
+     covers more than `bg_ratio` x their area away from the figure (grass, paving).
   3. The colours of the absorbed parts form the character palette; the frame is re-keyed with it.
 Occluder mode (`target="occluder"`) skips step 2 (one click per differently coloured part) and
 keeps only 3 px of attached outline, so it cannot grow into a character touching it.
@@ -27,6 +30,14 @@ Shadow mode (`target="shadow"`): a temporal-median background is estimated from 
 (static camera only); shadow pixels are darker than it by a chroma-preserving ratio, at least
 `shadow_threshold` times the darkness under the click. Propagated by window overlap like objects.
 
+Rival tracking (object mode, a prompted frame with negative clicks): the negatively clicked
+figure is learned as a second object, if it shares a colour with the character (skin), and
+tracked alongside it. Each connected piece both claim goes to the figure whose own pixels
+border it more (the shirt an arm hangs from), else to the nearer previous mask.
+
+Frames are median-filtered (3x3) against compression noise only if the fill under the first
+positive click is noisy (`denoise="auto"`); a lossless source keeps its 1 px outlines.
+
 Multiple prompted frames follow the merge rule in `propagation.py`. A prompted frame after the
 first starts from the mask propagated to it from the previous prompted frame (palette-coloured
 pixels only), minus the regions under its negative clicks, plus the regions under its positive
@@ -34,6 +45,7 @@ clicks; growth there admits no new colours, because corrective clicks are typica
 exactly where another figure touches the character.
 """
 
+import dataclasses
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -127,6 +139,11 @@ def _fill_holes(m: np.ndarray, max_px: int) -> np.ndarray:
     return out
 
 
+def _color_std(img: np.ndarray, region: np.ndarray) -> float:
+    """Mean per-channel colour standard deviation over a region (0 for a lossless flat fill)."""
+    return float(img[region].std(0).mean())
+
+
 def _drop_small(m: np.ndarray, min_px: int) -> np.ndarray:
     n, labels, stats, _ = cv2.connectedComponentsWithStats(m.astype(np.uint8), connectivity=8)
     keep = np.zeros(n, bool)
@@ -144,6 +161,7 @@ class _Model:
     extent: tuple[int, int] = (0, 0)  # (height, width) of the character's bbox when learned
     area: int = 0  # mask area when learned
     darkness: float = 0.0  # shadow mode: darkness under the click
+    noise: float = 0.0  # colour std of the clicked parts (the source's noise on a flat fill)
 
 
 @dataclass
@@ -158,7 +176,7 @@ class ColorKeySegmenter:
     """Fixture-only CPU segmenter (see module docstring). All kwargs are tuning parameters."""
 
     name = "colorkey"
-    version = "1"
+    version = "2"
 
     def __init__(
         self,
@@ -183,6 +201,10 @@ class ColorKeySegmenter:
         partial_frac: float = 0.7,
         continuity_px: int = 10,
         shadow_threshold: float = 0.5,
+        texture_floor: float = 2.0,
+        texture_factor: float = 2.5,
+        bg_ratio: float = 4.0,
+        denoise: str = "auto",
     ) -> None:
         if device != "cpu":
             raise BackendUnavailable(f"colorkey runs on CPU only (got device='{device}')")
@@ -208,6 +230,13 @@ class ColorKeySegmenter:
         self.partial_frac = partial_frac
         self.continuity_px = continuity_px
         self.shadow_threshold = shadow_threshold
+        self.texture_floor = texture_floor
+        self.texture_factor = texture_factor
+        self.bg_ratio = bg_ratio
+        if denoise not in ("auto", "on", "off"):
+            raise ValueError(f"denoise must be 'auto', 'on' or 'off', got {denoise!r}")
+        self.denoise = denoise
+        self._blur = True
         self._bg: np.ndarray | None = None
 
     def params(self) -> dict:
@@ -233,6 +262,10 @@ class ColorKeySegmenter:
                 "partial_frac",
                 "continuity_px",
                 "shadow_threshold",
+                "texture_floor",
+                "texture_factor",
+                "bg_ratio",
+                "denoise",
             )
         }
 
@@ -244,6 +277,9 @@ class ColorKeySegmenter:
         runs = plan(span, prompts)
         self._frames = frames
         self._cache: dict[int, np.ndarray] = {}
+        self._blur = self.denoise == "on" or (
+            self.denoise == "auto" and self._source_is_noisy(runs)
+        )
         if self.target == "shadow":
             self._bg = self._background(frames)
         out: dict[int, Mask] = {}
@@ -260,20 +296,72 @@ class ColorKeySegmenter:
                 at = runs[j].prompt_frame
                 inherited = (self._advance(model_j, st, at, run.prompt_frame), model_j)
             seed, model = self._learn(run, inherited)
+            rival = self._learn_rival(run, seed, model)
             out[run.prompt_frame] = seed
-            st = _State(seed.copy(), seed.copy())
-            for t in run.forward():
-                st = self._step(model, st, t)
-                out[t] = st.mask
-            fwd_state = st
-            st = _State(seed.copy(), seed.copy())
-            for t in run.backward():
-                st = self._step(model, st, t)
-                out[t] = st.mask
+            fwd_state = None
+            for steps in (run.forward(), run.backward()):
+                st = _State(seed.copy(), seed.copy())
+                rst = None if rival is None else _State(rival[0].copy(), rival[0].copy())
+                for t in steps:
+                    new = self._step(model, st, t)
+                    if rst is not None and rival is not None:
+                        new, rst = _contest(st, new, rst, self._step(rival[1], rst, t))
+                    st = new
+                    out[t] = st.mask
+                fwd_state = fwd_state or st
             if i + 1 < len(runs):
                 prev_end = (model, fwd_state, run.last)
         self._cache.clear()
         return {t: np.where(out[t], 255, 0).astype(np.uint8) for t in sorted(out)}
+
+    def _source_is_noisy(self, runs: Sequence[Run]) -> bool:
+        """Whether frames carry compression noise (a lossy decode) rather than lossless flat
+        fills: the colour std of the fill under the first positive click, on the raw frame."""
+        for run in runs:
+            for p in run.prompts:
+                if p.label == 1:
+                    raw = np.array(self._frames.get(p.frame), np.uint8)
+                    img = raw.astype(np.float32)
+                    fill = (_local_range(img) <= self.flat_tol) & ~self._outline(img)
+                    region = self._flood(raw, *_snap(fill, p.x, p.y, self.snap_px))
+                    return _color_std(img, region) > 0.5
+        return True
+
+    def _common_nearby(
+        self, img: np.ndarray, near: np.ndarray, color: np.ndarray, area: int
+    ) -> bool:
+        """True if `color` covers more than `bg_ratio` x `area` pixels away from `near`
+        (outside its bbox grown by half its size on each side): a background colour (grass,
+        ground) seen all over the frame, not a part, whose colour is rare away from the figure.
+        """
+        ys, xs = np.nonzero(near)
+        hh, ww = (ys.max() - ys.min()) // 2 + 1, (xs.max() - xs.min()) // 2 + 1
+        y0, y1 = max(0, ys.min() - hh), ys.max() + hh + 1
+        x0, x1 = max(0, xs.min() - ww), xs.max() + ww + 1
+        d = img - color.astype(np.float32)
+        same = np.einsum("hwc,hwc->hw", d, d) < self.palette_tol**2
+        same[y0:y1, x0:x1] = False
+        return np.count_nonzero(same) > self.bg_ratio * area
+
+    def _learn_rival(
+        self, run: Run, seed: np.ndarray, model: _Model
+    ) -> tuple[np.ndarray, _Model] | None:
+        """Object mode with negative clicks: learn the negatively clicked figure as a rival
+        object (its clicks positive, the character's negative), to be tracked alongside the
+        character so that parts in colours both share (skin) stay with the figure they belong
+        to when the two touch or cross. None when there is nothing to disambiguate: no negative
+        click, or no colour in common."""
+        if self.target != "object" or not any(p.label == 0 for p in run.prompts):
+            return None
+        flipped = [PointPrompt(p.frame, p.x, p.y, 1 - p.label) for p in run.prompts]
+        mask, rmodel = self._learn_object(dataclasses.replace(run, prompts=flipped), None)
+        mask &= ~seed
+        if np.count_nonzero(mask) < self.acquire_px or not len(rmodel.palette):
+            return None
+        shared = _min_dist2(rmodel.palette[None], model.palette)[0] < self.palette_tol**2
+        if not shared.any():
+            return None
+        return mask, rmodel
 
     # ---- helpers -------------------------------------------------------------------------
 
@@ -283,7 +371,8 @@ class ColorKeySegmenter:
         if img is None:
             if len(self._cache) > 8:
                 self._cache.clear()
-            img = cv2.medianBlur(np.ascontiguousarray(self._frames.get(t)), 3).astype(np.float32)
+            raw = np.ascontiguousarray(self._frames.get(t))
+            img = (cv2.medianBlur(raw, 3) if self._blur else raw).astype(np.float32)
             self._cache[t] = img
         return img
 
@@ -366,12 +455,14 @@ class ColorKeySegmenter:
         neg_arr = np.array(neg_cols, np.float32).reshape(-1, 3)
         mask = np.zeros((h, w), bool)
         palette: list[np.ndarray] = []
+        click_std = 0.0
         for p in run.prompts:
             if p.label == 1:
                 r = self._flood(img_u8, *_snap(fill, p.x, p.y, self.snap_px)) & ~neg
                 mask |= r
                 if r.any():
                     palette.append(img[r].mean(0))
+                    click_std = max(click_std, _color_std(img, r))
         if inherited is not None:
             imask, imodel = inherited
             keep = imask & (_min_dist2(img, imodel.palette) < self.palette_tol**2) & ~neg
@@ -379,6 +470,7 @@ class ColorKeySegmenter:
                 keep &= _min_dist2(img, imodel.palette) < _min_dist2(img, neg_arr)
             mask |= keep
             palette.extend(imodel.palette)
+            click_std = max(click_std, imodel.noise)
         if not mask.any():
             return mask, _Model(np.zeros((0, 3), np.float32), neg_arr)
         is_outline &= ~neg
@@ -388,6 +480,9 @@ class ColorKeySegmenter:
         known = np.array(palette, np.float32).reshape(-1, 3) if inherited is not None else None
         # Occluders: only the clicked regions' colours. Growing into outlined neighbours would
         # swallow the character wherever it touches the occluder.
+        # Parts are flat-shaded: a region much noisier than the clicked part (whose noise is the
+        # source's compression noise) is textured background, not a part.
+        max_std = self.texture_floor + self.texture_factor * click_std
         for _ in range(30 if self.target == "object" else 0):
             dark, _ = _geodesic(mask, is_outline & ~mask, self.max_geo_px)
             base = mask | dark
@@ -414,9 +509,18 @@ class ColorKeySegmenter:
                     continue
                 ring = _dilate(r, _K5) & ~r
                 frac = np.count_nonzero(ring & is_outline) / max(1, np.count_nonzero(ring))
+                std = _color_std(img, r)
                 log.debug(
-                    "cand (%d,%d) area %d frac %.2f col %s", x, y, area, frac, color.astype(int)
+                    "cand (%d,%d) area %d frac %.2f std %.1f/%.1f col %s",
+                    *(x, y, area, frac, std, max_std),
+                    color.astype(int),
                 )
+                if std > max_std:
+                    continue
+                pal_now = np.array(palette, np.float32).reshape(-1, 3)
+                new_color = _min_dist2(color[None, None], pal_now)[0, 0] >= self.palette_tol**2
+                if new_color and self._common_nearby(img, base | r, color, area):
+                    continue  # a colour common away from the figure: background
                 if frac >= self.min_outline_frac:
                     mask |= r
                     palette.append(color)
@@ -439,7 +543,7 @@ class ColorKeySegmenter:
         area = int(np.count_nonzero(mask))
         if inherited is not None:
             area = max(area, inherited[1].area)
-        model = _Model(pal, neg_arr, geo_len, extent, area)
+        model = _Model(pal, neg_arr, geo_len, extent, area, noise=click_std)
         # Re-key the prompted frame with the learned palette, exactly like a propagated frame,
         # so one under-filled flood (chroma noise) does not leave holes on this frame only.
         rekeyed = self._step(model, _State(mask, mask), run.prompt_frame).mask
@@ -498,6 +602,44 @@ class ColorKeySegmenter:
                 else:
                     mask &= labels != lab
         return mask, model
+
+
+def _contest(prev: _State, st: _State, rprev: _State, rst: _State) -> tuple[_State, _State]:
+    """Split the pixels claimed by both the character (`st`) and the rival (`rst`).
+
+    Each connected piece of the contested area (a head, an arm: parts in colours both figures
+    share) goes to the figure whose uncontested pixels (its own shirt, trousers) border it
+    more; a piece neither borders, to the one whose previous-frame mask (`prev`, `rprev`) is
+    nearer. Ties go to the character."""
+    both = st.mask & rst.mask
+    if not both.any():
+        return st, rst
+    own_c, own_r = st.mask & ~both, rst.mask & ~both
+    d_char = _dist_to(prev.mask if prev.mask.any() else prev.last_good)
+    d_rival = _dist_to(rprev.mask if rprev.mask.any() else rprev.last_good)
+    n, labels = cv2.connectedComponents(both.astype(np.uint8), connectivity=8)
+    to_rival = np.zeros(n, bool)
+    for i in range(1, n):
+        piece = labels == i
+        ring = _dilate(piece, _K7) & ~piece
+        c, r = np.count_nonzero(ring & own_c), np.count_nonzero(ring & own_r)
+        if c == r:
+            to_rival[i] = float(d_rival[piece].mean()) < float(d_char[piece].mean())
+        else:
+            to_rival[i] = r > c
+    give = to_rival[labels] & both
+
+    def keep(old: _State, m: np.ndarray) -> _State:
+        return _State(m, m, 0) if m.any() else _State(m, old.last_good, old.lost + 1)
+
+    return keep(prev, st.mask & ~give), keep(rprev, rst.mask & ~(both & ~give))
+
+
+def _dist_to(m: np.ndarray) -> np.ndarray:
+    """Euclidean distance of every pixel to the nearest pixel of `m` (inf if `m` is empty)."""
+    if not m.any():
+        return np.full(m.shape, np.inf, np.float32)
+    return cv2.distanceTransform((~m).astype(np.uint8), cv2.DIST_L2, 3)
 
 
 def _touching(m: np.ndarray, ref: np.ndarray) -> np.ndarray:
