@@ -1,0 +1,217 @@
+"""sam2: promptable video segmentation with SAM 2.1 (Meta), run through Hugging Face transformers.
+
+License: SAM 2.1 code and checkpoints are Apache-2.0 (commercial use permitted); the
+transformers port is Apache-2.0. Weights are downloaded on first use into
+$THUNKIN_CACHE/hf (default ~/.cache/thunkin/hf) at a pinned revision and their SHA256 is checked.
+
+Needs the `segment-ml` extra (torch, transformers). Runs on CPU (slowly) or on a GPU with
+`device="cuda"`; a requested device that is not present raises BackendUnavailable.
+
+Multiple prompted frames follow the merge rule in `propagation.py`: every frame takes the mask
+propagated from its nearest prompted frame. One model session holds the whole shot. For each
+prompted frame in time order, tracking is first carried forward to it from the previous
+prompted frame (when there is one), so its clicks refine an already-tracked mask, as in the
+SAM 2 interactive demo: a corrective negative click alone then removes a wrong part instead of
+starting from nothing. Then the session steps forward and backward from that frame over the
+frames it owns, with the model's memory of every prompted frame available throughout.
+
+Prompts and masks are in full-resolution pixel coordinates: the processor rescales the clicks
+to the model's 1024x1024 input and the masks back to the frame size.
+"""
+
+import hashlib
+import logging
+import os
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from thunkin import registry
+from thunkin.errors import BackendUnavailable
+from thunkin.segment.propagation import plan
+from thunkin.types import FrameSource, Mask, PointPrompt
+
+log = logging.getLogger("thunkin.segment")
+
+# Pinned upstream checkpoints (Hugging Face repo, revision, SHA256 of model.safetensors).
+MODELS: dict[str, dict[str, Any]] = {
+    "tiny": {
+        "repo": "facebook/sam2.1-hiera-tiny",
+        "revision": "de431c4043854a71d8101e17995dfe596bf101a5",
+        "sha256": "48c14467e5cf9e51870511feb72c89688e82dd74523142c0538b663e193ac2a7",
+        "size_mb": 156,
+    },
+    "small": {
+        "repo": "facebook/sam2.1-hiera-small",
+        "revision": "ee5bba1d82bb8749febdf90f45e84b687142ba03",
+        "sha256": "0a4067b11ce1e23d5229203f11c718a823060d15a4b23fa2372a7d4b77cbbc60",
+        "size_mb": 184,
+    },
+}
+_FILES = [
+    "config.json",
+    "model.safetensors",
+    "preprocessor_config.json",
+    "processor_config.json",
+    "video_preprocessor_config.json",
+]
+INSTALL_HINT = "install the ML extra: pip install 'thunkin[segment-ml]'"
+
+
+def cache_dir() -> Path:
+    return Path(os.environ.get("THUNKIN_CACHE", Path.home() / ".cache" / "thunkin")) / "hf"
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def weights_path(variant: str = "tiny", *, download: bool = False) -> Path:
+    """Local snapshot directory of a pinned checkpoint, verified by SHA256.
+
+    With `download=False` nothing is fetched; BackendUnavailable is raised if the weights are
+    not cached. Tests use this to skip cleanly.
+    """
+    if variant not in MODELS:
+        raise BackendUnavailable(f"unknown sam2 variant '{variant}'; known: {sorted(MODELS)}")
+    spec = MODELS[variant]
+    try:
+        from huggingface_hub import snapshot_download
+    except ImportError as exc:
+        raise BackendUnavailable(f"sam2 needs huggingface_hub; {INSTALL_HINT}") from exc
+    try:
+        path = Path(
+            snapshot_download(
+                spec["repo"],
+                revision=spec["revision"],
+                cache_dir=str(cache_dir()),
+                allow_patterns=_FILES,
+                local_files_only=not download,
+            )
+        )
+    except Exception as exc:  # noqa: BLE001  (hub raises several unrelated types)
+        how = "download failed" if download else "weights are not in the cache"
+        raise BackendUnavailable(
+            f"sam2 '{variant}' {how} ({spec['repo']}@{spec['revision'][:8]}, "
+            f"~{spec['size_mb']} MB, into {cache_dir()}): {exc}"
+        ) from exc
+    weights = path / "model.safetensors"
+    if not weights.is_file():
+        raise BackendUnavailable(f"sam2 '{variant}': {weights} is missing")
+    digest = _sha256(weights)
+    if digest != spec["sha256"]:
+        raise BackendUnavailable(
+            f"sam2 '{variant}': SHA256 mismatch for {weights} (got {digest}, pinned "
+            f"{spec['sha256']}); delete it and download again"
+        )
+    return path
+
+
+@registry.register("segment", "sam2")
+class Sam2Segmenter:
+    """SAM 2.1 video segmenter (see module docstring).
+
+    device:      "cpu", "cuda", "cuda:N" or "mps". Never falls back silently.
+    variant:     "tiny" (default, fastest on CPU) or "small".
+    download:    fetch the pinned weights if they are not cached (never in tests).
+    threshold:   mask logit threshold (0.0 = probability 0.5).
+    target:      accepted for interface parity with colorkey ("object", "occluder", "shadow");
+                 SAM 2 treats them all the same way.
+    """
+
+    name = "sam2"
+
+    def __init__(
+        self,
+        *,
+        device: str = "cpu",
+        variant: str = "tiny",
+        download: bool = True,
+        threshold: float = 0.0,
+        target: str = "object",
+        dtype: str = "float32",
+    ) -> None:
+        try:
+            import torch
+            from transformers import Sam2VideoModel, Sam2VideoProcessor
+        except ImportError as exc:
+            raise BackendUnavailable(f"sam2 needs torch and transformers; {INSTALL_HINT}") from exc
+        if device.startswith("cuda") and not torch.cuda.is_available():
+            raise BackendUnavailable(f"sam2: device '{device}' requested but CUDA is not available")
+        if device == "mps" and not torch.backends.mps.is_available():
+            raise BackendUnavailable("sam2: device 'mps' requested but MPS is not available")
+        if target not in ("object", "occluder", "shadow"):
+            raise ValueError(f"target must be 'object', 'occluder' or 'shadow', got {target!r}")
+        self.device = device
+        self.variant = variant
+        self.threshold = threshold
+        self.target = target
+        self.dtype_name = dtype
+        self._torch = torch
+        self._dtype = getattr(torch, dtype)
+        path = weights_path(variant, download=download)
+        self.version = f"{MODELS[variant]['repo']}@{MODELS[variant]['revision'][:12]}"
+        self._processor = Sam2VideoProcessor.from_pretrained(path)
+        self._model = Sam2VideoModel.from_pretrained(path).to(device, dtype=self._dtype).eval()
+
+    def params(self) -> dict:
+        return {
+            "variant": self.variant,
+            "model": self.version,
+            "threshold": self.threshold,
+            "target": self.target,
+            "dtype": self.dtype_name,
+        }
+
+    def segment(self, frames: FrameSource, prompts: Sequence[PointPrompt]) -> dict[int, Mask]:
+        """A 0/255 mask for every frame of `frames`, keyed by global frame index."""
+        torch = self._torch
+        span = frames.frame_range()
+        runs = plan(span, prompts)
+        start = span.start_frame
+        video = [np.asarray(f) for _, f in frames.iter()]
+        h, w = video[0].shape[:2]
+        with torch.inference_mode():
+            session = self._processor.init_video_session(
+                video=video, inference_device=self.device, dtype=self._dtype
+            )
+            out: dict[int, Mask] = {}
+
+            def step(t: int, reverse: bool = False) -> Mask:
+                res = self._model(inference_session=session, frame_idx=t - start, reverse=reverse)
+                m = self._processor.post_process_masks(
+                    [res.pred_masks], original_sizes=[[h, w]], mask_threshold=self.threshold
+                )[0]
+                return np.where(m[0, 0].cpu().numpy(), 255, 0).astype(np.uint8)
+
+            tracked_to: int | None = None  # last frame the forward tracking has reached
+            for run in runs:
+                p = run.prompt_frame
+                if tracked_to is not None:
+                    for t in range(tracked_to + 1, p + 1):  # carry tracking up to p
+                        step(t)
+                pts = [[[float(c.x), float(c.y)] for c in run.prompts]]
+                labels = [[int(c.label) for c in run.prompts]]
+                self._processor.add_inputs_to_inference_session(
+                    inference_session=session,
+                    frame_idx=p - start,
+                    obj_ids=1,
+                    input_points=[pts],
+                    input_labels=[labels],
+                )
+                out[p] = step(p)
+                for t in run.forward():
+                    out[t] = step(t)
+                for t in run.backward():
+                    out[t] = step(t, reverse=True)
+                tracked_to = max(run.last, p)
+        missing = set(range(span.start_frame, span.end_frame + 1)) - set(out)
+        if missing:  # plan() covers every frame; this guards the contract
+            raise AssertionError(f"sam2 left frames without masks: {sorted(missing)[:5]}")
+        return {t: out[t] for t in sorted(out)}

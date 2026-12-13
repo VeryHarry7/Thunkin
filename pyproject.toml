@@ -22,6 +22,15 @@ dependencies = [
 dev = ["pytest>=8.0", "ruff>=0.5"]
 gpu = []
 shots = ["scenedetect>=0.7"]
+# SAM 2.1 segmentation backend (thunkin/segment/sam2.py). Not needed for colorkey or CI.
+# Install the CPU-only torch wheels first to avoid the CUDA download:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+segment-ml = [
+    "torch>=2.4",
+    "torchvision>=0.19",
+    "transformers>=4.56",
+    "huggingface_hub>=0.25",
+]
 
 [project.scripts]
 thunkin = "thunkin.cli:app"
@@ -34,7 +43,10 @@ thunkin = ["schemas/*.json", "eval/targets.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["gpu: needs a GPU; skipped unless THUNKIN_GPU_TESTS=1"]
+markers = [
+    "gpu: needs a GPU; skipped unless THUNKIN_GPU_TESTS=1",
+    "segment_ml: needs the segment-ml extra and cached SAM 2.1 weights; skipped otherwise",
+]
 
 [tool.ruff]
 line-length = 100

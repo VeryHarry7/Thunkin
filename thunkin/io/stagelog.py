@@ -1,5 +1,6 @@
 """Tiny shared helper for `logs/<stage>.json`."""
 
+import json
 import time
 from pathlib import Path
 from typing import Any
@@ -51,3 +52,41 @@ class _Timer:
 
     def __exit__(self, *exc: object) -> None:
         self._log.timings[self._name] = round(time.perf_counter() - self._t, 4)
+
+
+# ---- multi-entry logs (segment stage) -----------------------------------------------------
+# A stage that runs per shot/character keeps one record per key under "entries", so re-running
+# one shot does not erase another's numbers. The latest run's StageLog-style fields ("backend",
+# "params", "timings_s" with "total_s", "warnings") are also written at the top level, so
+# readers of the single-run format (eval `wall_time_s`) see the most recent run.
+
+
+def read_stage_log(logs_dir: str | Path, stage: str) -> dict[str, Any]:
+    path = Path(logs_dir) / f"{stage}.json"
+    if not path.is_file():
+        return {"stage": stage, "entries": {}}
+    try:
+        doc = json.loads(path.read_text("utf-8"))
+    except json.JSONDecodeError:
+        return {"stage": stage, "entries": {}}  # a log is not a contract; start afresh
+    if not isinstance(doc, dict) or not isinstance(doc.get("entries"), dict):
+        return {"stage": stage, "entries": {}}
+    return doc
+
+
+def update_stage_log(
+    logs_dir: str | Path,
+    stage: str,
+    key: str,
+    record: dict[str, Any],
+    *,
+    latest: dict[str, Any] | None = None,
+) -> Path:
+    """Replace entry `key` in logs/<stage>.json (creating the file); `latest` (StageLog-style
+    top-level fields for this run) replaces the previous top-level fields. Returns the path."""
+    entries = read_stage_log(logs_dir, stage)["entries"]
+    entries[key] = record
+    doc = {"stage": stage, **(latest or {}), "latest_entry": key, "entries": entries}
+    path = Path(logs_dir) / f"{stage}.json"
+    atomic_write_json(path, doc)
+    return path
