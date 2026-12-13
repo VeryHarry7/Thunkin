@@ -4,37 +4,34 @@ Each work package (WP) is sized to be completed by one agent in one focused sess
 
 ## Dependency graph
 
+Revised 2026-12-13 for the prompted-regeneration goal (DECISIONS D20–D22). Status in brackets.
+
 ```
-WP-00 scaffold
-  ├── WP-01 fixtures ──────────────┐
-  │     └── WP-12 eval harness     │
-  ├── WP-02 shots                  │
-  ├── WP-03 segmentation ◄─────────┤  (tests need fixtures)
-  │     └── WP-04 clean plate      │
-  │           └── WP-05 scale transform
-  │                 └── WP-06 composite + render
-  │                       └── WP-07 CLI + end-to-end            ══► M1
-  │                             ├── WP-09 point tracking ◄── (fixtures)
-  │                             │     └── WP-08 proportion warp ══► M2
-  │                             ├── WP-10 cleanup pass + safety   ══► M3   (blocked until M1)
-  │                             │     └── WP-11 redesign          ══► M4   (blocked until M3)
-  │                             └── WP-13 web UI (stretch)
+WP-00 scaffold [merged]
+  ├── WP-01 fixtures [merged] ── WP-12 eval harness [merged] ── WP-12b [merged], WP-12c [in progress]
+  ├── WP-02 shots [merged]
+  ├── WP-03 segmentation [merged] ── WP-03b one-click sam2 [in progress]
+  │     └── WP-04 clean plate [merged]
+  │           └── WP-05 scale [merged]
+  │                 └── WP-06 composite + render [merged]
+  │                       └── WP-07 CLI + end-to-end [merged]          ══► M1 (needs WP-03b + lead's real-clip rating)
+  ├── WP-09 point tracking [merged] ─────────────┐ (skeleton = motion conditioning)
+  ├── WP-10 remote GPU execution layer ──────────┤ (may start now; infrastructure only)  ══► M2
+  │                                              └── WP-11 prompted regeneration          ══► M3 (needs M1 + M2)
+  ├── WP-13 web UI (stretch, after M3)
+  └── WP-15 full safety layer (deferred; required before sharing or deployment)
+
+Dropped: WP-08 proportion warp (D20). Deferred: generative cleanup pass (was part of WP-10); revisit after M3 if line weight or seams need it.
 ```
 
-## Parallelism plan
+## Parallelism plan (from here)
 
-| Wave | Packages that can run concurrently | Precondition |
+| Wave | Packages | Precondition |
 |---|---|---|
-| 1 | WP-00 | none |
-| 2 | WP-01, WP-02, WP-03 (against contract, using hand-made masks until WP-01 lands) | WP-00 merged |
-| 3 | WP-04, WP-12, WP-09 | WP-01 + WP-03 merged |
-| 4 | WP-05, WP-06 (WP-06 can start against contract with WP-05's fixture outputs) | WP-04 merged |
-| 5 | WP-07 | WP-05, WP-06 merged |
-| 6 | WP-08, WP-13 | WP-07 merged (M1) |
-| 7 | WP-10 | M1 signed off by lead; GPU machine available |
-| 8 | WP-11 | M3 signed off |
-
-Wave 2 is the big parallel opportunity: three agents at once. WP-03 is the riskiest package and should get the strongest agent.
+| now | WP-03b, WP-12c (running); WP-10 (fake provider + interface first) | none |
+| next | WP-10 real-provider adapter | lead picks a provider (DECISIONS O12) and adds its key via the environment's credential store |
+| then | WP-11 | M1 signed off (real clips, sam2) and M2 |
+| later | WP-13, WP-15 | M3 |
 
 ## Package summary
 
@@ -49,11 +46,12 @@ Wave 2 is the big parallel opportunity: three agents at once. WP-03 is the riski
 | 05 | Scale transform with anchor modes and temporal smoothing | 1 | M | Medium | No |
 | 06 | Compositor, feathering, occluder re-layering, render + provenance | 1 | M | Low | No |
 | 07 | CLI, end-to-end `run`, project re-run semantics, Phase 1 real-clip evaluation | 1 | M | Low | No |
-| 08 | Proportion warp (mesh warp from control points, slider semantics) | 2 | L | Medium | No |
+| 08 | ~~Proportion warp~~ — dropped (D20) | — | — | — | — |
 | 09 | Control-point tracking | 2 | M | Medium | Optional |
-| 10 | Generative cleanup pass + safety filters | 3 | L | High | **Yes** |
-| 11 | Redesign from approved keyframe | 4 | XL | **Very high** | **Yes** |
+| 10 | Remote GPU execution layer (provider-agnostic jobs, caching, cost cap, fake provider) | 3 | M | Medium | Remote only |
+| 11 | Prompted character regeneration (preview frame → approve → whole shot) | 3 | XL | **Very high** | Remote |
 | 12 | Evaluation harness, metrics, report generation | 0 | M | Low | No |
+| 15 | Full safety layer (prompt filter, output classifier, refusal UX) — deferred, required before sharing | — | M | Medium | Remote |
 | 13 | Local web UI (stretch) | 2+ | L | Low | No |
 
 Effort: S ≈ half a session, M ≈ one session, L ≈ one long session or two, XL ≈ several sessions with checkpoints.

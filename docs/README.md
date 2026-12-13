@@ -21,12 +21,13 @@ The video is split into shots. In each shot the user clicks the character once; 
 
 ## Phases
 
-| Phase | Outcome | Generative models needed? |
-|---|---|---|
-| 0 | Repo scaffold, synthetic fixture clips, evaluation harness | No |
-| 1 | Uniform size change on single-shot clips, end to end, via CLI | No (segmentation + inpainting only) |
-| 2 | Proportion sliders (leg length, head size, shoulder width, ...) via point tracking + mesh warp | No |
-| 3 | Generative cleanup pass over the edited region | Yes |
-| 4 | Full body redesign from an approved reference keyframe | Yes, heavy |
+Revised 2026-12-13: the end goal is prompt-driven character regeneration (PRD §2, DECISIONS D20–D22).
 
-Phases 0–2 ship a usable product with no generative video model and can be developed and tested on CPU. Phases 3–4 require a GPU.
+| Phase | Outcome | Where it runs |
+|---|---|---|
+| 0 | Repo scaffold, synthetic fixture clips, evaluation harness | CPU (done) |
+| 1 | Select a character, lift it cleanly, change its size, composite back, end to end via CLI | CPU (built; M1 needs real-clip sign-off with sam2) |
+| 2 | Remote GPU execution layer: provider-agnostic jobs, caching, cost cap | Cloud GPU for jobs, CPU for everything else |
+| 3 | Prompted regeneration: "age by 30 years" / "more muscular" → approve a preview frame → whole shot regenerated | Cloud GPU |
+
+Proportion sliders were dropped. The full safety layer is deferred until before the tool is shared (WP-15); a minimal prompt guard ships with Phase 3.

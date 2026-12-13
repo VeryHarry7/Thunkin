@@ -25,7 +25,7 @@ Reason: the development environment has no GPU. GPU backends are additive and ma
 ### D7. Scale anchors at the feet by default, with `centroid` and `point` modes
 Reason: ground contact is what makes a size change read as real. Jumping and cut-off shots are handled by mode selection and documented, not by guessing.
 
-### D8. Proportion edits are mesh warps driven by tracked control points, not pose estimation
+### D8. Proportion edits are mesh warps driven by tracked control points, not pose estimation (superseded by D20: sliders dropped)
 Reason: human pose estimators are unreliable on stylized characters; a dozen user-placed points tracked through the shot is more robust and gives the user control. Warps preserve the art style because they move existing pixels.
 
 ### D9. Shadows are a separate selectable region transformed with the character
@@ -34,10 +34,10 @@ Reason: a resized character with an unchanged shadow is the most noticeable fail
 ### D10. Occluders are user-selected, not auto-detected, in v1
 Reason: automatic depth ordering in 2D animation is unreliable; one click per occluder is an acceptable cost.
 
-### D11. Generative stages are blocked until M1 is signed off
+### D11. Generative stages are blocked until M1 is signed off (amended by D22: the remote-execution infrastructure, WP-10, may start before M1)
 Reason: they are the highest-risk, highest-cost work, and they sit on top of the deterministic pipeline. Building them on an unproven base wastes GPU time and agent time.
 
-### D12. Safety filters are part of the definition of done for any generative stage
+### D12. Safety filters are part of the definition of done for any generative stage (superseded by D21)
 Reason: see PRD §9. Not a follow-up.
 
 ### D13. Backends are registered in code, not discovered via plugins
@@ -48,6 +48,15 @@ The planning phase names candidate families (SAM-2-class video segmentation, CoT
 
 ### D16. `anchor_jitter` is measured on the anchors the transform stage recorded
 The transform stage writes the smoothed anchors it scaled about to `shots/<s>/characters/<c>/edits/<edit_id>/cache/anchors.json` (`{"mode", "anchors": {"<frame>": [x, y] | null}}`, global frame keys, plus the raw/smoothed per-frame detail already there; not a contract). When present, the harness measures `anchor_jitter` on the y of those anchors against the unchanged GT reference (`anchor.y − lift_px` where contact is visible) and notes "anchors: recorded by transform stage"; otherwise it keeps the output-mask computation and marks the row "FALLBACK (output mask)". The metric formula and the 0.5 px target are unchanged. Reason: the old reading measured mask-edge noise × scale factor, not anchor steadiness (WP-05: 1.22-1.61 px with steady anchors). Measured (F01, x1.4, seeded +-1 px mask noise, per frame erode / dilate / leave 1/3 each, default 7-frame median): 0.459 px on recorded anchors vs 1.579 px by the mask fallback. With the harsher model (every frame eroded or dilated), 0.787 px recorded (above 0.5) vs 2.143 px fallback: a 7-frame median cannot fully absorb +-1 px steps on every frame, so extreme segmentation noise still needs WP-03 mask stability or a longer `smoothing_frames`. Noiseless GT masks: F01 and F05 rows pass on recorded anchors.
+
+### D20. Prompted regeneration replaces proportion sliders
+The end goal is prompt-driven changes to the character model ("age by 30 years", "more muscular"). WP-08 (proportion warp) is dropped. WP-09's point tracking stays: its per-frame skeleton is a motion-conditioning input for regeneration. Scale (WP-05) stays as a cheap, deterministic edit.
+
+### D21. Safety layer deferred for private use; minimal prompt guard kept
+The tool is private. The full filter layer (prompt filter for sexualizing edits and minors, output classifier, refusal UX) is deferred to WP-15 and is required before the tool is shared or deployed. The generative step keeps one small rule-based guard that refuses explicitly sexual or nudity prompts; it must not affect ordinary prompts. Provenance tagging (already built) stays.
+
+### D22. Generation runs on a cloud GPU behind a remote backend
+Only the generative step runs remotely. It receives the cropped character frames, the approved reference frame, and motion conditioning (masks, skeleton from WP-09), and returns RGBA character frames. The remote layer (WP-10) is provider-agnostic: submit / status / fetch / cancel, content-addressed caching so identical requests are never paid for twice, a per-job cost estimate and cap, and a fake local provider so CI never needs a GPU or credentials. Credentials come from the environment's credential store, never the repo. The provider is chosen by the lead (open question O12).
 
 ## Open
 
@@ -86,3 +95,6 @@ On F03 end to end with `colorkey`, the predicted occluder mask spreads onto the 
 
 ### D17. M1 is signed off with the `sam2` backend, not `colorkey`
 `colorkey` is a fixture/CI backend tuned to flat synthetic figures; WP-07 confirmed visible failures with it even on the fixtures (O11). The real-clip M1 evaluation runs with `--backends segment=sam2` after WP-03b lands. A median ≥ 3 obtained with `colorkey` does not count.
+
+### O12. Which cloud GPU provider
+Options: a serverless GPU platform that runs our own container (e.g. Modal, RunPod serverless), a hosted-model API that already serves a suitable video/image model (e.g. Replicate, fal), or a rented GPU VM. Serverless-with-our-container gives the most control over models; hosted APIs are fastest to start but limit model choice. WP-10 builds the interface and the fake provider first, so this decision does not block it; the lead picks before WP-10's real-provider adapter.
