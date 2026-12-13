@@ -93,6 +93,82 @@ def shots_detect(
         typer.echo(f"  {s.shot_id}: frames {s.start_frame}-{s.end_frame}")
 
 
+plate_app = typer.Typer(
+    help="Clean background plate: the shot with the character (and shadow) removed.",
+    no_args_is_help=True,
+)
+app.add_typer(plate_app, name="plate")
+
+
+@plate_app.command("build")
+def plate_build(
+    project: Annotated[Path, typer.Argument(help="Project directory created by `thunkin init`.")],
+    shot: Annotated[str, typer.Option("--shot", help="Shot id, e.g. s001.")],
+    char: Annotated[
+        str, typer.Option("--char", help="Character id whose masks to remove, e.g. c1.")
+    ],
+    backend: Annotated[
+        str,
+        typer.Option(
+            help="median+telea (default: rebuild from other frames, inpaint only what was never "
+            "seen), median (locked-off camera), aligned_median (panning camera), "
+            "telea (per-frame inpainting only)."
+        ),
+    ] = "median+telea",
+    margin_px: Annotated[
+        int,
+        typer.Option(
+            "--margin-px",
+            help="Grow the character+shadow mask by this many pixels so outline edges are "
+            "removed too. Raise it if you see a faint ghost outline in the plate.",
+        ),
+    ] = 6,
+) -> None:
+    """Remove the character and its shadow from every frame of a shot.
+
+    Needs the character masks (`thunkin segment`) for the shot.
+
+    Writes the plate frames, sets the shot's camera type and writes logs/plate.json.
+    """
+    from thunkin.plate.run import build_plate
+
+    try:
+        proj = Project.open(project)
+        res = build_plate(proj, shot, char, backend=backend, margin_px=margin_px)
+    except ThunkinError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    s = res.stats
+    typer.echo(
+        f"plate {shot}/{char}: camera {res.camera.camera}, {s.get('reconstruction')}; "
+        f"{s.get('reconstructed_px', 0)} hole px rebuilt from other frames, "
+        f"{s.get('inpainted_px', 0)} inpainted"
+    )
+    for w in res.warnings:
+        typer.echo(f"warning: {w}", err=True)
+
+
+@plate_app.command("preview")
+def plate_preview(
+    project: Annotated[Path, typer.Argument(help="Project directory.")],
+    shot: Annotated[str, typer.Option("--shot", help="Shot id, e.g. s001.")],
+    char: Annotated[str, typer.Option("--char", help="Character id, e.g. c1.")],
+    out: Annotated[Path, typer.Option("--out", help="Video file to write, e.g. plate.mp4.")],
+    compare: Annotated[
+        bool, typer.Option(help="Show the source on the left and the plate on the right.")
+    ] = False,
+) -> None:
+    """Encode the built plate of a shot to a video so you can check it at full speed."""
+    from thunkin.plate.run import preview
+
+    try:
+        path = preview(Project.open(project), shot, char, out, compare=compare)
+    except ThunkinError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"wrote {path}")
+
+
 fixtures_app = typer.Typer(
     help="Synthetic test clips with exact ground truth.", no_args_is_help=True
 )
@@ -273,7 +349,6 @@ def _stub(name: str, help_text: str) -> None:
 
 for _name, _help in [
     ("segment", "Track a clicked character through a shot (not implemented in this build)."),
-    ("plate", "Build the clean background plate (not implemented in this build)."),
     ("track", "Track control points for proportion edits (not implemented in this build)."),
     ("transform", "Apply an edit to the character layer (not implemented in this build)."),
     ("composite", "Composite edited layers over the plate (not implemented in this build)."),
