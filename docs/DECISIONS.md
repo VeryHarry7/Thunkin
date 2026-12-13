@@ -68,3 +68,9 @@ Each WP records the license of each backend. If a strong candidate has a non-com
 
 ### O7. Plate evaluation cannot see a ghost outline outside the hole
 `plate_psnr` and `plate_temporal_flicker` are computed inside the hole, so a too-small `margin_px` that leaves anti-aliased outline pixels in the plate scores perfectly. WP-04 showed this at margin 0 on F01. Proposed fix: add a `plate_outside_hole_residual` metric (mean abs diff between plate and `gt/background` in a 4 px band outside the recorded hole; target ≤ 1.0 on F01/F06) to the harness. Owner: WP-07 or a small WP-12 follow-up. Until then, reviewers look at the plate contact sheets.
+
+### O8. `anchor_jitter` measures mask-edge noise, not anchor steadiness
+The harness reads the bottom row of the *output* mask, so with real (noisy) segmentation it measures mask-edge noise × scale factor. WP-05 measured 1.22–1.61 px on F01 ×1.4 with simulated 1 px mask noise, against a 0.5 px target, while its anchors were steady. Proposed fix (WP-12 follow-up, before WP-07's real-mask e2e run): the transform stage writes the anchors it used to `edits/<edit_id>/cache/anchors.json`, and the harness measures jitter on those when present. Decide before M1.
+
+### O9. `point` anchor is a fixed, untracked point
+It scales a travelling character's whole path about one spot (F05 ×2.0: 18.95 px contact error) and is wrong in pans. Proposed: an anchor mode that fixes only the ground row and lets x follow the feet. Candidate for WP-07 or a WP-05 follow-up.

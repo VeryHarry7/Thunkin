@@ -1,4 +1,4 @@
-"""Thunkin command line. One subcommand per stage plus `run`; init and segment work so far."""
+"""Thunkin command line. One subcommand per stage plus `run`."""
 
 from pathlib import Path
 from typing import Annotated
@@ -6,7 +6,7 @@ from typing import Annotated
 import typer
 
 from thunkin import __version__
-from thunkin.errors import ThunkinError
+from thunkin.errors import ThunkinError, UserInputError
 from thunkin.io.project import Project
 
 app = typer.Typer(
@@ -346,6 +346,101 @@ def plate_preview(
     typer.echo(f"wrote {path}")
 
 
+transform_app = typer.Typer(
+    help="Resize the character: lift it off the frames and scale it about a stable anchor.",
+    no_args_is_help=True,
+)
+app.add_typer(transform_app, name="transform")
+
+
+def _parse_point(text: str | None) -> list[float] | None:
+    if text is None:
+        return None
+    try:
+        x, y = (float(v) for v in text.split(","))
+    except ValueError as exc:
+        raise UserInputError(f"--anchor-point must be X,Y in source pixels, got {text!r}") from exc
+    return [x, y]
+
+
+@transform_app.command("run")
+def transform_run(
+    project: Annotated[Path, typer.Argument(help="Project directory.")],
+    shot: Annotated[str, typer.Option("--shot", help="Shot id, e.g. s001.")],
+    char: Annotated[str, typer.Option("--char", help="Character id, e.g. c1.")],
+    edit: Annotated[str, typer.Option("--edit", help="Edit id, e.g. e001.")] = "e001",
+    scale: Annotated[
+        float | None,
+        typer.Option(
+            "--scale",
+            help="Size factor, 0.25 to 3.0 (1.4 = 40 percent taller). Creates the edit if it "
+            "does not exist yet; without it the existing edit.json is used.",
+        ),
+    ] = None,
+    anchor: Annotated[
+        str,
+        typer.Option(
+            help="What stays put while the character grows or shrinks: feet (default; the "
+            "feet stay on the ground), centroid (the middle of the body; for flying or "
+            "swimming characters) or point (a fixed point you give with --anchor-point; for a "
+            "character that stays roughly in place, e.g. jumping on the spot, or whose feet "
+            "are cut off by the frame).",
+        ),
+    ] = "feet",
+    anchor_point: Annotated[
+        str | None,
+        typer.Option(
+            "--anchor-point",
+            help="X,Y in source pixels for --anchor point: a spot on the ground where the "
+            "character stands (Y = the row the feet touch; may be below the frame).",
+        ),
+    ] = None,
+    smoothing_frames: Annotated[
+        int,
+        typer.Option(
+            "--smoothing-frames",
+            help="Steady the anchor over this many frames (a moving median). Raise it if the "
+            "resized character shivers; 1 turns smoothing off.",
+        ),
+    ] = 7,
+    replace: Annotated[
+        bool, typer.Option(help="With --scale: overwrite an existing edit.json.")
+    ] = False,
+) -> None:
+    """Scale the character (and its shadow) in every frame of a shot.
+
+    Needs the character masks for the shot; shadow masks are used if present.
+
+    Writes the scaled layers under edits/<edit>/transformed/ and logs/transform.json.
+
+    Warnings (feet cut off by the frame, character clipped at the frame edge) are printed.
+    """
+    from thunkin.transform.run import run_transform, scale_operation, write_edit
+
+    try:
+        proj = Project.open(project)
+        path = proj.edit_json_path(shot, char, edit)
+        if scale is not None:
+            if path.is_file() and not replace:
+                raise UserInputError(
+                    f"edit {edit} already exists ({path}); pass --replace to overwrite it, or "
+                    "leave out --scale to run it as it is"
+                )
+            op = scale_operation(scale, anchor, _parse_point(anchor_point), smoothing_frames)
+            write_edit(proj, shot, char, edit, [op])
+        res = run_transform(proj, shot, char, edit)
+    except ThunkinError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    s = res.stats
+    typer.echo(
+        f"transform {shot}/{char}/{edit}: scale {s['factor']:g} about {s['anchor']}, "
+        f"{s['frames']} frames ({s['empty_frames']} without the character)"
+    )
+    for w in res.warnings:
+        typer.echo(f"warning: {w}", err=True)
+
+
 fixtures_app = typer.Typer(
     help="Synthetic test clips with exact ground truth.", no_args_is_help=True
 )
@@ -526,7 +621,6 @@ def _stub(name: str, help_text: str) -> None:
 
 for _name, _help in [
     ("track", "Track control points for proportion edits (not implemented in this build)."),
-    ("transform", "Apply an edit to the character layer (not implemented in this build)."),
     ("composite", "Composite edited layers over the plate (not implemented in this build)."),
     ("cleanup", "Run the optional cleanup pass (not implemented in this build)."),
     ("render", "Encode edited frames to a video (not implemented in this build)."),
