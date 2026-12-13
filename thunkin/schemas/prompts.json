@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "prompts",
+  "type": "object",
+  "required": ["character"],
+  "additionalProperties": false,
+  "properties": {
+    "character": {"$ref": "#/$defs/points"},
+    "shadow": {"$ref": "#/$defs/points"},
+    "occluders": {
+      "type": "object",
+      "additionalProperties": {"$ref": "#/$defs/points"}
+    }
+  },
+  "$defs": {
+    "points": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["frame", "x", "y", "label"],
+        "additionalProperties": false,
+        "properties": {
+          "frame": {"type": "integer", "minimum": 0},
+          "x": {"type": "integer"},
+          "y": {"type": "integer"},
+          "label": {"enum": [0, 1]}
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "edit",
+  "type": "object",
+  "required": ["edit_id", "character", "operations", "composite", "backends"],
+  "additionalProperties": false,
+  "properties": {
+    "edit_id": {"type": "string", "pattern": "^e[0-9]{3,}$"},
+    "character": {"type": "string", "pattern": "^c[0-9]+$"},
+    "operations": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          {"$ref": "#/$defs/scale"},
+          {"$ref": "#/$defs/proportions"},
+          {"$ref": "#/$defs/redesign"}
+        ]
+      }
+    },
+    "composite": {
+      "type": "object",
+      "required": ["feather_px", "apply_cleanup"],
+      "additionalProperties": false,
+      "properties": {
+        "feather_px": {"type": "number", "minimum": 0},
+        "apply_cleanup": {"type": "boolean"}
+      }
+    },
+    "backends": {
+      "type": "object",
+      "required": ["segment", "plate", "transform", "cleanup"],
+      "additionalProperties": false,
+      "properties": {
+        "segment": {"type": ["string", "null"]},
+        "plate": {"type": ["string", "null"]},
+        "transform": {"type": ["string", "null"]},
+        "cleanup": {"type": ["string", "null"]}
+      }
+    }
+  },
+  "$defs": {
+    "scale": {
+      "type": "object",
+      "required": ["type", "factor", "anchor", "anchor_point", "smoothing_frames"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "scale"},
+        "factor": {"type": "number", "minimum": 0.25, "maximum": 3.0},
+        "anchor": {"enum": ["feet", "centroid", "point"]},
+        "anchor_point": {
+          "oneOf": [
+            {"type": "null"},
+            {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}
+          ]
+        },
+        "smoothing_frames": {"type": "integer", "minimum": 1}
+      }
+    },
+    "proportions": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "proportions"},
+        "leg_length": {"type": "number", "exclusiveMinimum": 0},
+        "torso_length": {"type": "number", "exclusiveMinimum": 0},
+        "head_size": {"type": "number", "exclusiveMinimum": 0},
+        "shoulder_width": {"type": "number", "exclusiveMinimum": 0},
+        "arm_length": {"type": "number", "exclusiveMinimum": 0},
+        "limb_thickness": {"type": "number", "exclusiveMinimum": 0}
+      }
+    },
+    "redesign": {
+      "type": "object",
+      "required": ["type", "reference_frame", "prompt", "strength"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "redesign"},
+        "reference_frame": {"type": "integer", "minimum": 0},
+        "reference_image": {"type": ["string", "null"]},
+        "prompt": {"type": "string"},
+        "strength": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    }
+  }
+}

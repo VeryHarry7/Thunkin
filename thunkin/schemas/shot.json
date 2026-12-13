@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "shot",
+  "type": "object",
+  "required": ["shot_id", "start_frame", "end_frame", "camera", "characters"],
+  "additionalProperties": false,
+  "properties": {
+    "shot_id": {"type": "string", "pattern": "^s[0-9]{3,}$"},
+    "start_frame": {"type": "integer", "minimum": 0},
+    "end_frame": {"type": "integer", "minimum": 0},
+    "camera": {"enum": ["static", "pan", "other", "unknown"]},
+    "characters": {"type": "array", "items": {"type": "string", "pattern": "^c[0-9]+$"}}
+  }
+}

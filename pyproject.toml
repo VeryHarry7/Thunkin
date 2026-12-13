@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "thunkin"
+version = "0.1.0"
+description = "Change a character's size and proportions in existing animated video."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "opencv-python-headless>=4.9",
+    "pillow>=10.0",
+    "jsonschema>=4.18",
+    "typer>=0.12",
+    "imageio-ffmpeg>=0.5",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "ruff>=0.5"]
+gpu = []
+
+[project.scripts]
+thunkin = "thunkin.cli:app"
+
+[tool.setuptools.packages.find]
+include = ["thunkin*"]
+
+[tool.setuptools.package-data]
+thunkin = ["schemas/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["gpu: needs a GPU; skipped unless THUNKIN_GPU_TESTS=1"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = ["docs", "*.md"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "ANN", "T20", "SIM"]
+ignore = ["ANN401"]
+
+[tool.ruff.lint.per-file-ignores]
+"thunkin/cli.py" = ["T20"]
+"thunkin/types.py" = ["E501"]
+"tests/*" = ["ANN"]

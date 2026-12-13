@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "control_points",
+  "type": "object",
+  "required": ["names", "user_placed", "tracked"],
+  "additionalProperties": false,
+  "properties": {
+    "names": {"type": "array", "items": {"type": "string"}, "minItems": 1, "uniqueItems": true},
+    "user_placed": {
+      "type": "object",
+      "patternProperties": {
+        "^[0-9]+$": {
+          "type": "object",
+          "additionalProperties": {"$ref": "#/$defs/xy"}
+        }
+      },
+      "additionalProperties": false
+    },
+    "tracked": {
+      "type": "object",
+      "patternProperties": {
+        "^[0-9]+$": {
+          "type": "object",
+          "additionalProperties": {"$ref": "#/$defs/xyc"}
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "$defs": {
+    "xy": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+    "xyc": {
+      "type": "array",
+      "prefixItems": [
+        {"type": "number"},
+        {"type": "number"},
+        {"type": "number", "minimum": 0, "maximum": 1}
+      ],
+      "minItems": 3,
+      "maxItems": 3
+    }
+  }
+}
