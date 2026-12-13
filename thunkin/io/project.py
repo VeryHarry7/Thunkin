@@ -174,6 +174,10 @@ class Project:
     def edit_dir(self, shot_id: str, char_id: str, edit_id: str) -> Path:
         return self.char_dir(shot_id, char_id) / "edits" / edit_id
 
+    def anchors_json_path(self, shot_id: str, char_id: str, edit_id: str) -> Path:
+        """Optional debug output of the transform stage (not a contract)."""
+        return self.edit_dir(shot_id, char_id, edit_id) / "cache" / "anchors.json"
+
     def edit_json_path(self, shot_id: str, char_id: str, edit_id: str) -> Path:
         return self.edit_dir(shot_id, char_id, edit_id) / "edit.json"
 
