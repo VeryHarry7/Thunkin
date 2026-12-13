@@ -1,0 +1,89 @@
+# Thunkin — Evaluation
+
+Quality is measured, not asserted. This document defines the fixture set, the metrics, and the targets each stage must hit. WP-12 implements the harness; every stage's integration test calls it.
+
+## 1. Why synthetic fixtures
+
+Real animation is copyrighted and has no ground truth. Synthetic clips give us: exact masks, the true background behind the character, the true ground contact point, and known control-point positions. Every stage up to and including Phase 2 can be measured exactly against them. Real clips are used only for the qualitative gate (§5).
+
+## 2. Fixture set (produced by WP-01)
+
+All fixtures are 640×360, 24 fps, 48–96 frames, rendered procedurally with a flat-shaded, outlined cartoon figure (head, torso, two arms, two legs, as polygons/circles with a 2 px dark outline) on a painted-looking background. Each fixture ships with ground truth: `gt/masks/character`, `gt/masks/shadow`, `gt/background` (the plate with no character), `gt/anchor.json` (true ground contact per frame), `gt/control_points.json`.
+
+| ID | Scene | Tests |
+|---|---|---|
+| F01 `walk_static` | Figure walks left to right, static camera, detailed background | baseline for everything |
+| F02 `walk_pan` | Same, camera pans with the figure | plate reconstruction with motion |
+| F03 `occluded` | Figure walks behind a pillar, then in front of a table | occluder re-layering, mask through occlusion |
+| F04 `shadow` | Figure with a soft drop shadow on a textured floor | shadow selection and transform |
+| F05 `jump` | Figure jumps; feet leave the ground for 20 frames | anchor modes, smoothing |
+| F06 `thin_limbs` | Figure with 3 px limbs and a busy background | segmentation robustness |
+| F07 `cut_off` | Figure's feet are below the frame edge throughout | anchor clamping, warnings |
+| F08 `two_shots` | F01 followed by a hard cut to F02 | shot detection, per-shot prompts |
+| F09 `two_figures` | Two figures cross paths | selection of one, not both; negative clicks |
+| F10 `proportions` | F01 with control points exported per frame | Phase 2 warp and tracking |
+
+Fixtures are deterministic given a seed. Regenerating all ten takes under a minute on CPU.
+
+## 3. Metrics
+
+Implemented in `thunkin.eval.metrics`. All take numpy arrays; all are documented with their formula in the docstring.
+
+| Metric | Definition | Used for |
+|---|---|---|
+| `mask_iou` | mean over frames of \|A∩B\| / \|A∪B\| for non-empty GT masks | segmentation |
+| `mask_boundary_f` | boundary F-measure at 2 px tolerance, mean over frames | segmentation (thin limbs) |
+| `plate_psnr` | PSNR between produced plate and `gt/background`, computed *only inside the dilated hole* | clean plate |
+| `plate_temporal_flicker` | mean over frames of mean abs diff between consecutive plate frames inside the hole, minus the same for `gt/background` | clean plate |
+| `scale_accuracy` | \|measured bbox height ratio − requested factor\| / requested factor, mean over frames with non-empty masks | scale |
+| `anchor_jitter` | std over frames of (anchor_t − anchor_{t−1}) − (gt_anchor_t − gt_anchor_{t−1}) | scale, smoothing |
+| `ground_contact_error` | mean \|transformed bottom-y − gt_anchor_y\| in px, frames where the figure is grounded | scale |
+| `untouched_identity` | fraction of pixels outside the composite region that are bit-identical to the source; must be 1.0 | composite, cleanup |
+| `occluder_integrity` | IoU of occluder pixels in output vs source frame, must be ≥ 0.999 | composite |
+| `track_error` | mean Euclidean px error of tracked vs GT control points, frames where GT visible | tracking |
+| `warp_target_error` | mean px distance between warped control points and their slider-derived targets | proportion warp |
+| `shot_boundary_f1` | F1 of detected vs GT cut frames with ±1 frame tolerance | shots |
+| `wall_time_s` | from `logs/<stage>.json` | all |
+
+## 4. Targets
+
+Numbers are Phase 1/2 exit targets on the fixture set using CPU backends unless noted. Integration tests assert these; a failing number fails the test.
+
+| Stage | Metric | Fixtures | Target |
+|---|---|---|---|
+| shots | `shot_boundary_f1` | F08 | 1.0 |
+| segment | `mask_iou` | F01–F05, F09 | ≥ 0.92 |
+| segment | `mask_iou` | F06 | ≥ 0.85 |
+| segment | `mask_boundary_f` | F06 | ≥ 0.80 |
+| plate | `plate_psnr` | F01, F04 (static) | ≥ 32 dB |
+| plate | `plate_psnr` | F02 (pan) | ≥ 28 dB |
+| plate | `plate_temporal_flicker` | F01, F02 | ≤ 1.0 |
+| scale | `scale_accuracy` | F01, factors 0.5 / 1.4 / 2.0 | ≤ 0.03 |
+| scale | `anchor_jitter` | F01, F05 | ≤ 0.5 px |
+| scale | `ground_contact_error` | F01, F04 | ≤ 1.5 px |
+| composite | `untouched_identity` | all | 1.0 |
+| composite | `occluder_integrity` | F03 | ≥ 0.999 |
+| track | `track_error` | F10 | ≤ 2.0 px |
+| warp | `warp_target_error` | F10 | ≤ 1.5 px |
+| warp | `untouched_identity` | F10 | 1.0 |
+| pipeline | `wall_time_s`, 10 s 720p clip, CPU, 8 cores | — | ≤ 600 s |
+
+GPU backends are measured on the same fixtures and reported in the handoff; they have no hard target in CI because CI has no GPU, but they must not be worse than the CPU backend they replace.
+
+## 5. Qualitative gate on real clips
+
+The lead keeps a local set of 5–8 real clips (own work or licensed; listed in `docs/evaluation-log.md` by SHA256 and description only). For each milestone, the lead runs the pipeline and rates every output at full speed:
+
+| Score | Meaning |
+|---|---|
+| 5 | Indistinguishable from an intentional edit |
+| 4 | Minor artifacts noticed only on a second viewing |
+| 3 | Usable with minor artifacts (slight halo, line weight, small plate seam) |
+| 2 | Obvious artifacts; the edit reads but would not ship |
+| 1 | Broken (character floats, plate visibly wrong, tracking lost) |
+
+M1 requires median ≥ 3. M2 requires median ≥ 3 for proportion edits. M3/M4 record the score with no target; the handoff explains what limits it.
+
+## 6. Reports
+
+`thunkin eval run --fixtures all --out reports/<date>.md` produces a Markdown table of every metric vs target with pass/fail, plus contact sheets (`reports/<date>/*.png`) showing source / mask / plate / composite for three sample frames per fixture. Handoffs link the report; reviewers look at the contact sheets, not only the numbers.
