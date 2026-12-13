@@ -17,7 +17,7 @@ Every worker reads these, in this order, before starting a work package:
 
 ## One-paragraph summary of the plan
 
-The video is split into shots. In each shot the user clicks the character once; a video segmentation model tracks the character's mask (and shadow) through the shot. The character is lifted off as an RGBA layer, the hole it leaves is filled to make a clean background plate, the layer is transformed (scaled around the ground contact point, or warped with proportion sliders driven by tracked control points), and the result is composited back under any foreground objects. An optional low-strength generative cleanup pass fixes seams and line weight. Full body redesign (regenerating the character from an approved reference keyframe) is the last phase and is built on the same pipeline.
+The video is split into shots. In each shot the user clicks the character once; a video segmentation model tracks the character's mask (and shadow) through the shot. The character is lifted off as an RGBA layer and the hole it leaves is filled to make a clean background plate. The character layer is then changed — scaled around its ground contact point (built), or regenerated on a cloud GPU from a plain-language prompt such as "age by 30 years", after the user approves a preview frame (the main goal) — and composited back under any foreground objects. Everything except generation runs locally on CPU.
 
 ## Phases
 
