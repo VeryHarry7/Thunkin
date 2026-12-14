@@ -1245,6 +1245,7 @@ def remote_status(
         typer.echo(f"  task {m.get('task')}, provider {m.get('provider')}, {m.get('finished_at')}")
         for k, v in (m.get("timings") or {}).items():
             typer.echo(f"  {k}: {v}")
+        typer.echo(f"  device: {m.get('device') or '?'}, attempts: {m.get('attempts')}")
         typer.echo(f"  cost_usd: {m.get('cost_usd')} ({m.get('cost_source')})")
     elif inflight is not None:
         typer.echo(
