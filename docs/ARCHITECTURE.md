@@ -161,6 +161,7 @@ thunkin/
   cleanup/               # Protocol: Cleaner; backends: none, diffusion (Phase 3)
   safety/                # prompt filter + output classifier (Phase 3)
   render/                # frames → video, comparison render, provenance metadata
+  remote/                # remote GPU jobs: RemoteJob, Provider protocol, run_remote, cache, sealing (§10)
   eval/                  # metrics and harness (see EVALUATION.md)
   fixtures/              # synthetic clip generator (WP-01)
   schemas/               # JSON schemas
@@ -238,6 +239,8 @@ class Cleaner(Protocol):
         """Pixels outside `region` must be returned unchanged."""
 ```
 
+Optional per-shot hook (added by WP-10): a `LayerTransform` may also define `apply_shot(layers: dict[int, Layer], shadows: dict[int, Layer] | None, context, *, logs_dir) -> dict[int, tuple[Layer, Layer | None]]`. The transform stage then calls it once for the whole shot instead of `apply` per frame (remote backends send one job per shot). Outputs follow the same rules as `apply`. Backends without it are unaffected.
+
 Backend registration: each subpackage exposes `BACKENDS: dict[str, type]` and `get(name: str, **kwargs)`. The CLI's `--segment-backend` etc. map straight onto these names. A backend that needs a GPU raises `thunkin.errors.BackendUnavailable` with a clear message when the GPU is missing; it never silently falls back.
 
 ## 6. Anchor and scale semantics (Phase 1, precise)
@@ -283,3 +286,36 @@ Pixels where `plate == original` and no layer touches must be bit-identical to t
 - No database, no job queue, no service layer. A project directory is the state.
 - No GPU abstraction beyond "backend raises `BackendUnavailable`". Device selection is a backend constructor argument.
 - No plugin discovery via entry points. Backends are registered in code; adding one is a PR.
+
+## 10. Remote execution (WP-10, DECISIONS D22, D24)
+
+Only a generative or GPU step runs remotely; everything else stays local. A stage never calls a provider: it builds a `RemoteJob` and calls `thunkin.remote.runner.run_remote(job, provider, *, max_usd, poll_s, timeout_s, on_progress, ...)`.
+
+```python
+@dataclass(frozen=True)
+class RemoteJob:
+    task: str; model_ref: str
+    inputs: dict[str, Path | bytes | Any]    # file bytes, raw bytes, or a JSON value
+    params: dict; seed: int = 0
+    units: int = 1                           # frames, for estimates only (not hashed)
+    def content_hash(self) -> str: ...       # SHA-256: task + task version, model_ref, params, seed, every input's bytes
+
+class Provider(Protocol):
+    name: str
+    def estimate(self, job: RemoteJob) -> Estimate: ...          # {seconds, usd, detail}; local, no network
+    def submit(self, sealed: SealedJob) -> JobHandle: ...        # ciphertext + random request id + per-job key
+    def status(self, handle: JobHandle) -> JobStatus: ...        # queued|running|done|failed, progress, message,
+                                                                 # transient, queue_s, cold_start_s, run_s, cost_usd
+    def fetch(self, handle: JobHandle, dest_dir: Path) -> Path: ...   # writes dest_dir/result.sealed
+    def cancel(self, handle: JobHandle) -> None: ...
+```
+
+Rules:
+- Every payload and result is sealed with a fresh per-job key (AES-256-GCM, `thunkin.remote.crypto`); providers handle ciphertext only and never see the task, params, inputs or content hash. The key travels only inside the encrypted request (TLS body, or the fake worker's stdin) and is never logged or stored. A wrong key or any changed byte fails closed (`SealError`); nothing is returned or cached.
+- Only what a task needs leaves the machine: character (and shadow) crops cut to their alpha bounding box, and, when the task asks, mask crops, the WP-09 skeleton for those frames, a reference image and prompt text. Never full frames or plates unless a task explicitly needs them.
+- No frame data, params values (prompts), keys or request bodies in any log, in cache metadata or on the provider side.
+- Paths (not project contracts; outside the project directory): result cache `$THUNKIN_CACHE/remote/<hash>/{outputs/<name>, job.json}`, in-flight records `$THUNKIN_CACHE/remote/inflight/<hash>.json`, fake provider storage `$THUNKIN_CACHE/remote-fake/`. A job whose hash is cached is never resubmitted.
+- Each remote job appends an entry keyed by its hash to `logs/remote.json` (`update_stage_log` format): provider, task, cached, attempts, timings (`queue_s`, `cold_start_s`, `run_s`, `wall_s`, `upload_bytes`, `download_bytes`), estimate and cost with its source. A remote transform also writes a `remote` block into `logs/transform.json`.
+- Layer payload format `thunkin-layers/1` (deterministic zip): `meta.json`, `index.json` (`{kind: {frame: [x0, y0, w, h]}}`), `character/%06d.png`, `shadow/%06d.png` (only when the shot has a shadow), optional `mask/%06d.png` and `control_points.json`. Results use the same format; boxes may differ from the input and are clipped to the frame on unpacking.
+- Settings: `--remote-provider` and `--max-usd` (default $2 per job) on `thunkin run`; config file `$THUNKIN_CONFIG` or `~/.config/thunkin/config.json` (`{"remote": {...}}`); `THUNKIN_REMOTE_PROVIDER`, `THUNKIN_MAX_USD`. Credentials only from the environment.
+- Modal (D24): the handler is a Modal Server (`thunkin/remote/modal_app.py`), compute region `eu`, routing region `eu-west`, proxy-token authentication on; never a Function carrying frame payloads.
