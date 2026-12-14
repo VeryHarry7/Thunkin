@@ -161,15 +161,27 @@ def _camera_dy(
     return dys, [], info
 
 
-def run_transform(project: Project, shot: str, char: str, edit_id: str) -> TransformResult:
-    """Apply the edit's scale operation to every frame of `shot` and write the outputs."""
+def run_transform(
+    project: Project,
+    shot: str,
+    char: str,
+    edit_id: str,
+    *,
+    backend_kwargs: dict[str, Any] | None = None,
+) -> TransformResult:
+    """Apply the edit's scale operation to every frame of `shot` and write the outputs.
+
+    `backend_kwargs` go to the backend's constructor (e.g. a remote backend's provider and
+    cost limit). A backend with `apply_shot` (remote backends, one job per shot) gets the whole
+    shot at once instead of per-frame `apply` calls.
+    """
     doc = read_edit(project, shot, char, edit_id)
     where = str(project.edit_json_path(shot, char, edit_id))
     op = check_operations(doc, where)
     backend_name = doc["backends"].get("transform") or DEFAULT_BACKEND
     ground_warnings: list[str] = []
     ground_info: dict[str, Any] = {}
-    kwargs: dict[str, Any] = {}
+    kwargs: dict[str, Any] = dict(backend_kwargs or {})
     if op.get("anchor") == "ground":
         try:
             cam_name = project.shot_info(shot).get("camera", "unknown")
@@ -202,8 +214,16 @@ def run_transform(project: Project, shot: str, char: str, edit_id: str) -> Trans
     with slog.timer("anchors_s"):
         track = backend.anchors(ctx)
     with slog.timer("warp_s"):
+        shot_out = None
+        if hasattr(backend, "apply_shot"):
+            shot_out = backend.apply_shot(
+                layers.character, layers.shadow, ctx, logs_dir=project.logs_dir
+            )
         for i in range(span.start_frame, span.end_frame + 1):
-            c, s = backend.apply(i, layers.character[i], layers.shadow[i], ctx)
+            if shot_out is not None:
+                c, s = shot_out[i]
+            else:
+                c, s = backend.apply(i, layers.character[i], layers.shadow[i], ctx)
             out_char[i] = c
             out_shadow[i] = s if s is not None else np.zeros_like(c)
             src_alpha = layers.character[i][..., 3]
@@ -245,6 +265,8 @@ def run_transform(project: Project, shot: str, char: str, edit_id: str) -> Trans
         stats["ground_row_follows_camera"] = bool(track.extra.get("ground_row_follows_camera"))
         stats.update(ground_info)
     slog.extra.update(stats)
+    if hasattr(backend, "stats"):
+        slog.extra.update(backend.stats())  # remote backends: provider, job hash, timings, cost
     slog.write(project.logs_dir)
     log.info("transform %s/%s/%s: %s", shot, char, edit_id, stats)
     return TransformResult(doc, anchors_doc, stats, warnings)

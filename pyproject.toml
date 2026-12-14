@@ -16,6 +16,8 @@ dependencies = [
     "typer>=0.12",
     "imageio-ffmpeg>=0.5",
     "pyyaml>=6.0",
+    # per-job authenticated encryption of everything sent to a remote GPU (thunkin/remote)
+    "cryptography>=42",
 ]
 
 [project.optional-dependencies]
@@ -31,6 +33,10 @@ segment-ml = [
     "transformers>=4.56",
     "huggingface_hub>=0.25",
 ]
+
+# Modal adapter for the remote GPU layer (thunkin/remote/modal_provider.py, modal_app.py).
+# Not needed for the fake provider or CI. Deploying needs a Modal account (see the README).
+remote-modal = ["modal>=1.7"]
 
 [project.scripts]
 thunkin = "thunkin.cli:app"

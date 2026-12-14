@@ -1,7 +1,7 @@
 """Thunkin command line. One subcommand per stage plus `run`."""
 
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 
@@ -994,6 +994,23 @@ def run(
         int,
         typer.Option("--margin-px", help="Plate hole margin; raise it if an outline ghost shows."),
     ] = 6,
+    remote_provider: Annotated[
+        str | None,
+        typer.Option(
+            "--remote-provider",
+            help="Where a remote transform (e.g. --backends transform=remote_identity) runs: "
+            "fake (local, for checks) or modal (cloud GPU in the EU). See `thunkin remote "
+            "providers`. Only cropped character images leave the machine, encrypted.",
+        ),
+    ] = None,
+    max_usd: Annotated[
+        float | None,
+        typer.Option(
+            "--max-usd",
+            help="Refuse a remote job whose estimated cost is above this many US dollars "
+            "(default 2, or remote.max_usd in the config file).",
+        ),
+    ] = None,
 ) -> None:
     """Run every stage end to end: shots, segment, plate, scale, composite, render.
 
@@ -1025,6 +1042,8 @@ def run(
             smoothing_frames=smoothing_frames,
             margin_px=margin_px,
             fps=fps,
+            remote_provider=remote_provider,
+            max_usd=max_usd,
         )
         res = run_pipeline(opts, lambda m: typer.echo(m, err=True))
     except ThunkinError as exc:
@@ -1039,6 +1058,244 @@ def run(
     typer.echo(f"wrote {res.output}")
     if res.compare:
         typer.echo(f"wrote {res.compare}")
+
+
+remote_app = typer.Typer(
+    help="Remote GPU jobs: providers, cost estimates, job status and the result cache. "
+    "Only cropped character images (and masks, skeleton or prompt text when a task needs them) "
+    "leave the machine, encrypted per job; see thunkin/remote/README.md.",
+    no_args_is_help=True,
+)
+app.add_typer(remote_app, name="remote")
+remote_cache_app = typer.Typer(help="The local cache of paid-for results.", no_args_is_help=True)
+remote_app.add_typer(remote_cache_app, name="cache")
+
+JobSpecArg = Annotated[
+    Path,
+    typer.Argument(
+        help='Job spec JSON: {"task": ..., "model_ref": ..., "inputs": {name: {"path": file} | '
+        '{"json": value}}, "params": {...}, "seed": 0, "units": frames}.'
+    ),
+]
+ProviderOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--provider",
+        help="fake or modal (default: THUNKIN_REMOTE_PROVIDER or remote.provider in the config).",
+    ),
+]
+MaxUsdOpt = Annotated[
+    float | None,
+    typer.Option("--max-usd", help="Cost limit per job in US dollars (default 2)."),
+]
+
+
+def _remote_provider(name: str | None, max_usd: float | None = None) -> tuple[Any, Any]:
+    from thunkin.remote import get_provider
+    from thunkin.remote.config import RemoteConfig
+
+    cfg = RemoteConfig.load(provider=name, max_usd=max_usd)
+    if not cfg.provider:
+        raise UserInputError("choose a provider with --provider (fake or modal)")
+    return get_provider(cfg.provider, **cfg.provider_kwargs(cfg.provider)), cfg
+
+
+@remote_app.command("providers")
+def remote_providers() -> None:
+    """List the remote providers and whether each can be used here (no network is used)."""
+    from thunkin.remote import PROVIDERS
+    from thunkin.remote.config import RemoteConfig
+
+    cfg = RemoteConfig.load()
+    for name, (_, _, desc) in PROVIDERS.items():
+        ready = "ready"
+        if name == "modal":
+            from thunkin.remote.modal_provider import readiness
+
+            ready = readiness()
+        mark = " (default)" if cfg.provider == name else ""
+        typer.echo(f"{name}{mark}: {desc}\n    {ready}")
+    typer.echo(f"cost limit per job: ${cfg.max_usd:.2f}")
+
+
+@remote_app.command("estimate")
+def remote_estimate(
+    job: JobSpecArg, provider: ProviderOpt = None, max_usd: MaxUsdOpt = None
+) -> None:
+    """Estimate time and cost of a job before running it (local; nothing is sent)."""
+    from thunkin.remote.job import RemoteJob
+
+    try:
+        spec = RemoteJob.from_spec_file(job)
+        prov, cfg = _remote_provider(provider, max_usd)
+        est = prov.estimate(spec)
+        h = spec.content_hash()
+    except ThunkinError as exc:
+        raise _fail(exc) from exc
+    from thunkin.remote.cache import ResultCache
+
+    cached = ResultCache().get(h) is not None
+    over = est.usd > cfg.max_usd
+    typer.echo(f"job {h}")
+    typer.echo(f"task {spec.task}, {spec.units} unit(s), {spec.payload_bytes()} bytes of input")
+    typer.echo(f"estimate on {prov.name}: {est.seconds:.0f} s, ${est.usd:.4f} ({est.detail})")
+    typer.echo(
+        f"limit ${cfg.max_usd:.2f}: "
+        + ("OVER THE LIMIT, would be refused" if over else "within the limit")
+    )
+    if cached:
+        typer.echo("already in the cache: running it again costs nothing")
+
+
+@remote_app.command("run")
+def remote_run(
+    job: JobSpecArg,
+    provider: ProviderOpt = None,
+    max_usd: MaxUsdOpt = None,
+    timeout_s: Annotated[
+        float | None, typer.Option("--timeout-s", help="Cancel after this many seconds.")
+    ] = None,
+) -> None:
+    """Run one job spec (or reuse its cached result) and print where the outputs are."""
+    from thunkin.remote.job import RemoteJob
+    from thunkin.remote.runner import run_remote
+
+    try:
+        spec = RemoteJob.from_spec_file(job)
+        prov, cfg = _remote_provider(provider, max_usd)
+
+        def progress(st: object) -> None:
+            p = getattr(st, "progress", None)
+            pct = f" {100 * p:.0f}%" if p is not None else ""
+            typer.echo(f"  {getattr(st, 'state', '')}{pct} {getattr(st, 'message', '')}", err=True)
+
+        res = run_remote(
+            spec,
+            prov,
+            max_usd=cfg.max_usd,
+            poll_s=cfg.poll_s,
+            timeout_s=timeout_s or cfg.timeout_s,
+            retries=cfg.retries,
+            on_progress=progress,
+        )
+    except ThunkinError as exc:
+        raise _fail(exc) from exc
+    typer.echo(f"job {res.hash} {'(cached, not resubmitted)' if res.cached else 'done'}")
+    for k, v in res.timings.items():
+        typer.echo(f"  {k}: {v}")
+    if not res.cached:
+        typer.echo(f"  cost_usd: {res.cost_usd} (estimate {res.estimate_usd})")
+    typer.echo(f"outputs: {res.outputs_dir}")
+
+
+@remote_app.command("pack")
+def remote_pack(
+    project: ProjectArg,
+    shot: ShotOpt,
+    char: CharOpt,
+    out: Annotated[Path, typer.Option("--out", help="Directory for layers.zip and job.json.")],
+    task: Annotated[str, typer.Option("--task", help="Task to put in job.json.")] = (
+        "identity_layer"
+    ),
+    params: Annotated[
+        str, typer.Option("--params", help="Task params as JSON, e.g. '{\"require_gpu\": true}'.")
+    ] = "{}",
+) -> None:
+    """Pack a shot's cropped character layers (layers/, from transform run) into a job spec."""
+    import json as _json
+
+    from thunkin.remote.payload import pack_shot
+
+    try:
+        proj = Project.open(project)
+        data = pack_shot(proj, shot, char)
+        span = proj.shot(shot)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "layers.zip").write_bytes(data)
+        spec = {
+            "task": task,
+            "model_ref": "none",
+            "inputs": {"layers": {"path": "layers.zip"}},
+            "params": _json.loads(params),
+            "seed": 0,
+            "units": span.end_frame - span.start_frame + 1,
+        }
+        (out / "job.json").write_text(_json.dumps(spec, indent=2) + "\n", encoding="utf-8")
+    except (ThunkinError, ValueError) as exc:
+        raise _fail(exc) from exc
+    typer.echo(f"wrote {out / 'job.json'} ({len(data)} bytes of cropped layers)")
+
+
+@remote_app.command("status")
+def remote_status(
+    job_hash: Annotated[str, typer.Argument(help="Job hash (from `remote estimate` or logs).")],
+) -> None:
+    """Show a job: cached (with timings and cost), in flight, or unknown."""
+    from thunkin.remote.cache import ResultCache
+
+    cache = ResultCache()
+    try:
+        entry = cache.get(job_hash)
+        inflight = cache.get_inflight(job_hash)
+    except ThunkinError as exc:
+        raise _fail(exc) from exc
+    if entry is not None:
+        m = entry.meta
+        typer.echo(f"done (cached) at {entry.path}")
+        typer.echo(f"  task {m.get('task')}, provider {m.get('provider')}, {m.get('finished_at')}")
+        for k, v in (m.get("timings") or {}).items():
+            typer.echo(f"  {k}: {v}")
+        typer.echo(f"  device: {m.get('device') or '?'}, attempts: {m.get('attempts')}")
+        typer.echo(f"  cost_usd: {m.get('cost_usd')} ({m.get('cost_source')})")
+    elif inflight is not None:
+        typer.echo(
+            f"in flight on {inflight.get('provider')} since {inflight.get('submitted_at')} "
+            f"(attempt {inflight.get('attempt')}, process {inflight.get('pid')})"
+        )
+    else:
+        typer.echo("unknown: not in the cache and not in flight")
+        raise typer.Exit(1)
+
+
+@remote_cache_app.command("list")
+def remote_cache_list() -> None:
+    """List cached results: hash, task, provider, size, cost."""
+    from thunkin.remote.cache import ResultCache
+
+    cache = ResultCache()
+    entries = cache.entries()
+    if not entries:
+        typer.echo(f"no cached results in {cache.root}")
+        return
+    for e in entries:
+        m = e.meta
+        kb = cache.size_bytes(e) / 1024
+        typer.echo(
+            f"{e.hash}  {m.get('task', '?'):<16} {m.get('provider', '?'):<6} "
+            f"{kb:9.1f} KiB  ${m.get('cost_usd') if m.get('cost_usd') is not None else '?'}  "
+            f"{m.get('finished_at', '')}"
+        )
+
+
+@remote_cache_app.command("clear")
+def remote_cache_clear(
+    job_hash: Annotated[
+        str | None, typer.Argument(help="Remove only this entry (default: everything).")
+    ] = None,
+    yes: Annotated[bool, typer.Option("--yes", help="Do not ask for confirmation.")] = False,
+) -> None:
+    """Delete cached results. Re-running a cleared job is paid for again."""
+    from thunkin.remote.cache import ResultCache
+
+    cache = ResultCache()
+    what = job_hash or f"every cached result in {cache.root}"
+    if not yes and not typer.confirm(f"delete {what}?"):
+        raise typer.Exit(1)
+    try:
+        n = cache.clear(job_hash)
+    except ThunkinError as exc:
+        raise _fail(exc) from exc
+    typer.echo(f"removed {n} cached result(s)")
 
 
 @app.command()
