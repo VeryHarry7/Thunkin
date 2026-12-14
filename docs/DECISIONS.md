@@ -64,6 +64,9 @@ The tool is private. The full filter layer (prompt filter for sexualizing edits 
 ### D22. Generation runs on a cloud GPU behind a remote backend
 Only the generative step runs remotely. It receives the cropped character frames, the approved reference frame, and motion conditioning (masks, skeleton from WP-09), and returns RGBA character frames. The remote layer (WP-10) is provider-agnostic: submit / status / fetch / cancel, content-addressed caching so identical requests are never paid for twice, a per-job cost estimate and cap, and a fake local provider so CI never needs a GPU or credentials. Credentials come from the environment's credential store, never the repo. The provider is chosen by the lead (open question O12).
 
+### D23. A `ground` anchor for travelling, jumping and cut-off characters (was O9)
+`anchor: "ground"` fixes only the ground row and lets x follow the character (the feet x when the feet are visible, else the lowest visible band of the body), smoothed as in ARCHITECTURE §6. The row is `anchor_point[1]` when given (CLI `--ground-y Y`, `run --anchor ground:Y`; `anchor_point[0]` is unused), otherwise the median feet row over frames where the feet are visible and on the ground; with the feet cut off in every frame and no row given the stage refuses (`UserInputError`) rather than guess. The row moves with a vertical camera motion when the plate stage measured one, otherwise a pan warns as `point` does. In a jump the anchor stays on the row, so the jump height scales with the factor (unlike `feet`). Reason: `point` scaled a travelling character's whole path about one spot (F05 x2.0: 18.95 px contact error) and `feet` clamps cut-off feet (F07 x1.4: 17.14 px). Measured with GT masks (WP-05b): F05 x1.4 / x2.0 `ground_contact_error` 0.0 / 0.0 px, `anchor_jitter` 0.0 / 0.0; F07 x1.4 with the floor row given 0.219 px; F01 x1.4 identical to `feet`. Harness: for cut-off feet `ground_contact_error` infers the output's feet row from its top row and the factor (where it used to be not applicable), and `anchor_jitter` on recorded `ground` anchors uses the GT ground row as reference (EVALUATION §3). `point` stays for jumps on the spot; tracking it is still WP-09's.
+
 ## Open
 
 ### O1. Web UI framework (WP-13)
@@ -83,9 +86,6 @@ Treated as one shot in v1. Revisit if real clips show it matters.
 
 ### O6. Licensing of chosen models
 Each WP records the license of each backend. If a strong candidate has a non-commercial license, the worker records it as "evaluated, not shippable" and ships the best permissively licensed alternative.
-
-### O9. `point` anchor is a fixed, untracked point
-It scales a travelling character's whole path about one spot (F05 ×2.0: 18.95 px contact error) and is wrong in pans. Proposed: an anchor mode that fixes only the ground row and lets x follow the feet. Candidate for WP-07 or a WP-05 follow-up.
 
 ### D15. Control-point tracking uses a skeleton-aware `articulated` backend, not plain Lucas-Kanade
 WP-09 measured pyramidal LK at 48.8 px `track_error` on F10 (target 2.0): flat-coloured limbs swinging ~25 px/frame defeat per-point optical flow. The `articulated` backend (rigid parts with known pivots, exhaustive angle search) measured 1.13–1.93 px. LK stays registered as a baseline. CoTracker/CoTracker3 are excluded on license (CC BY-NC); the TAPIR family (Apache-2.0) is the candidate if a learned tracker is needed.

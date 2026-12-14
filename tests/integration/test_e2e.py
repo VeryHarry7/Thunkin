@@ -295,3 +295,44 @@ def test_preview_runs_at_half_size_in_a_sibling_project(fixture_set, tmp_path):
     info = ffmpeg.probe(prev.output_path("e001"))
     assert (info.width, info.height) == (320, 180)
     assert os.path.isfile(prev.logs_dir / "stage_state.json")
+
+
+# ---- WP-05b: the ground anchor end to end (colorkey masks) ----------------------------------
+
+
+def _scale_value(report, metric: str, edit: str) -> float:
+    rows = [r for r in report.rows("scale") if r.metric == metric and r.params.get("edit") == edit]
+    assert len(rows) == 1 and rows[0].value is not None, rows
+    sys.stdout.write(f"  {metric} {rows[0].params} = {rows[0].value:.4f} {rows[0].detail}\n")
+    return rows[0].value
+
+
+def test_f05_ground_anchor_at_1_4_and_2_0(fixture_set, tmp_path):
+    clip, gt = fixture_set.video("F05"), fixture_set.gt_dir("F05")
+    proj_dir = tmp_path / "f05g"
+    for edit, f in (("e001", "1.4"), ("e002", "2.0")):
+        run("F05 ground", clip, proj_dir, "--scale", f, "--edit", edit, "--anchor", "ground",
+            "--no-compare", "--feather-px", "1", *gt_clicks(gt))  # fmt: skip
+    report = evaluate(proj_dir, gt, stages=["scale"])
+    sys.stdout.write("F05 ground (colorkey)\n")
+    for edit in ("e001", "e002"):
+        assert _scale_value(report, "ground_contact_error", edit) <= 1.5
+        assert _scale_value(report, "anchor_jitter", edit) <= 0.5
+        _scale_value(report, "scale_accuracy", edit)
+    check_report(report, "F05", allow_not_run={"scale"})
+
+
+def test_f07_ground_anchor_with_the_floor_row(fixture_set, tmp_path):
+    clip, gt = fixture_set.video("F07"), fixture_set.gt_dir("F07")
+    floor = read_gt_json(gt, "anchor")["frames"]["0"]["y"]
+    proj_dir = tmp_path / "f07g"
+    run("F07 ground", clip, proj_dir, "--scale", "1.4", "--anchor", f"ground:{floor:g}",
+        "--no-compare", "--feather-px", "1", *gt_clicks(gt))  # fmt: skip
+    edit = json.loads(next(proj_dir.rglob("edit.json")).read_text())
+    assert edit["operations"][0]["anchor"] == "ground"
+    assert edit["operations"][0]["anchor_point"][1] == floor
+    report = evaluate(proj_dir, gt, stages=["scale"])
+    sys.stdout.write("F07 ground (colorkey)\n")
+    assert _scale_value(report, "ground_contact_error", "e001") <= 1.5
+    assert _scale_value(report, "anchor_jitter", "e001") <= 0.5
+    assert _scale_value(report, "scale_accuracy", "e001") <= 0.03

@@ -58,7 +58,12 @@ Row statuses: `pass`, `fail`, `error` (outputs exist but could not be evaluated)
   "FALLBACK (output mask)" (DECISIONS D16). The reference is the GT feet row,
   `round(anchor.y - lift_px)` where the feet are visible, which equals the lowest GT mask row.
   In airborne frames (F05) `anchor.json` holds the ground row below the figure, which a
-  feet-anchored transform correctly does not reproduce.
+  feet-anchored transform correctly does not reproduce. For recorded `"mode": "ground"` anchors
+  the reference is `anchor.y` (the GT ground row) wherever the character is visible (D23).
+- `ground_contact_error` for feet below the frame (F07): when no grounded frame shows the
+  contact, the output's feet row is inferred from its top row and the factor,
+  `top_out - 1 + f * (anchor.y - top_src + 1)`; frames whose output touches the top edge are
+  skipped and the row says "feet cut off" (D23).
 - `untouched_identity` is pooled over pixels and uses a per-frame region, not one union over all
   frames: a frame may differ from the source only where its own hole or layers are.
 - `occluder_integrity` equals the fraction of GT occluder pixels bit-identical to the source,

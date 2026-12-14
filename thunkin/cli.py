@@ -431,8 +431,10 @@ def transform_run(
             help="What stays put while the character grows or shrinks: feet (default; the "
             "feet stay on the ground), centroid (the middle of the body; for flying or "
             "swimming characters) or point (a fixed point you give with --anchor-point; for a "
-            "character that stays roughly in place, e.g. jumping on the spot, or whose feet "
-            "are cut off by the frame).",
+            "character that stays roughly in place, e.g. jumping on the spot) or ground (the "
+            "character stays on a fixed ground row but can walk and jump; use it for "
+            "characters that travel, and with --ground-y when the feet are cut off by the "
+            "frame).",
         ),
     ] = "feet",
     anchor_point: Annotated[
@@ -441,6 +443,15 @@ def transform_run(
             "--anchor-point",
             help="X,Y in source pixels for --anchor point: a spot on the ground where the "
             "character stands (Y = the row the feet touch; may be below the frame).",
+        ),
+    ] = None,
+    ground_y: Annotated[
+        float | None,
+        typer.Option(
+            "--ground-y",
+            help="For --anchor ground: the row (Y in source pixels) the feet stand on; it may be "
+            "below the frame. Leave it out to measure it from the frames where the feet are "
+            "visible; it is required when the feet are cut off in every frame.",
         ),
     ] = None,
     smoothing_frames: Annotated[
@@ -474,7 +485,14 @@ def transform_run(
                     f"edit {edit} already exists ({path}); pass --replace to overwrite it, or "
                     "leave out --scale to run it as it is"
                 )
-            op = scale_operation(scale, anchor, _parse_point(anchor_point), smoothing_frames)
+            point = _parse_point(anchor_point)
+            if ground_y is not None:
+                if anchor != "ground":
+                    raise UserInputError("--ground-y goes with --anchor ground")
+                point = [0.0, float(ground_y)]  # x is not used by the ground anchor
+            elif anchor == "ground" and point is not None:
+                raise UserInputError("with --anchor ground give the ground row as --ground-y Y")
+            op = scale_operation(scale, anchor, point, smoothing_frames)
             write_edit(proj, shot, char, edit, [op])
         res = run_transform(proj, shot, char, edit)
     except ThunkinError as exc:
@@ -913,9 +931,11 @@ def run(
         str,
         typer.Option(
             help="What stays put while the character resizes: feet (the feet stay on the "
-            "ground; default), centroid (middle of the body: flying or swimming) or "
-            "point:FRAME:X:Y (a fixed spot on the ground: jumps on the spot, feet cut off by "
-            "the frame). See docs/USER_GUIDE.md."
+            "ground; default), centroid (middle of the body: flying or swimming), "
+            "point:FRAME:X:Y (a fixed spot on the ground: jumps on the spot) or ground / "
+            "ground:Y (a fixed ground row, the character free to walk and jump along it; "
+            "give Y, the row the feet stand on, when the feet are cut off by the frame). "
+            "See docs/USER_GUIDE.md."
         ),
     ] = "feet",
     shot: Annotated[

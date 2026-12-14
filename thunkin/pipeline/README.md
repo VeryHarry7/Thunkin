@@ -3,7 +3,7 @@
 End-to-end orchestration (WP-07): `thunkin run`, `thunkin status`, the first-run message.
 
 ```
-thunkin run <video-or-png-dir> <project> --click F:X:Y --scale 1.4 [--anchor feet|centroid|point:F:X:Y]
+thunkin run <video-or-png-dir> <project> --click F:X:Y --scale 1.4 [--anchor feet|centroid|point:F:X:Y|ground|ground:Y]
             [--shot all|s000] [--shadow-click F:X:Y] [--occluder-click o1:F:X:Y] [--exclude-click F:X:Y]
             [--backends segment=colorkey,plate=median+telea] [--preview] [--force STAGE] [--no-compare]
 thunkin status <project>

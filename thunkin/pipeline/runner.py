@@ -68,9 +68,15 @@ def parse_occluder_click(text: str) -> tuple[str, PointPrompt]:
 
 
 def parse_anchor(text: str) -> tuple[str, list[float] | None]:
-    """'feet' | 'centroid' | 'point:FRAME:X:Y' (the frame is where you read the point)."""
-    if text in ("feet", "centroid"):
+    """'feet' | 'centroid' | 'point:FRAME:X:Y' (the frame is where you read the point) |
+    'ground' | 'ground:Y' (Y = the ground row; returned as anchor_point [0, Y], x unused)."""
+    if text in ("feet", "centroid", "ground"):
         return text, None
+    if text.startswith("ground:"):
+        try:
+            return "ground", [0.0, float(text.split(":", 1)[1])]
+        except ValueError:
+            raise UserInputError(f"--anchor ground must look like ground:Y, got '{text}'") from None
     if text.startswith("point:"):
         parts = text.split(":")[1:]
         if len(parts) not in (2, 3):
@@ -82,7 +88,9 @@ def parse_anchor(text: str) -> tuple[str, list[float] | None]:
                 f"--anchor point must look like point:FRAME:X:Y, got '{text}'"
             ) from None
         return "point", [x, y]
-    raise UserInputError(f"--anchor must be feet, centroid or point:FRAME:X:Y, got '{text}'")
+    raise UserInputError(
+        f"--anchor must be feet, centroid, point:FRAME:X:Y, ground or ground:Y, got '{text}'"
+    )
 
 
 def parse_backends(text: str | None) -> dict[str, str]:
@@ -436,7 +444,12 @@ def run_pipeline(o: RunOptions, say: Callable[[str], None]) -> RunResult:
     anchor_mode, anchor_pt = parse_anchor(o.anchor)
     if anchor_pt is not None:
         anchor_pt = [anchor_pt[0] * factor, anchor_pt[1] * factor]
-        if len(todo) > 1:
+        if len(todo) > 1 and anchor_mode == "ground":
+            warnings.append(
+                "the ground row is the same in every edited shot; "
+                "run shots with different ground rows as separate edits"
+            )
+        elif len(todo) > 1:
             warnings.append(
                 "the point anchor is the same fixed point in every edited shot; "
                 "run shots with different anchors as separate edits"
@@ -482,6 +495,8 @@ def run_pipeline(o: RunOptions, say: Callable[[str], None]) -> RunResult:
 
         op = scale_operation(o.scale, anchor_mode, anchor_pt, o.smoothing_frames)
         tr_tok = token("transform", seg_tok, op, transform_backend)
+        if anchor_mode == "ground":  # reads the plate stage's camera analysis
+            tr_tok = token("transform", seg_tok, op, transform_backend, plate_tok)
 
         def do_transform() -> Any:
             doc = write_edit(proj, sid, c, o.edit, [op], feather_px=feather)

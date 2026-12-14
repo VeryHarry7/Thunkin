@@ -100,14 +100,27 @@ the clean background means the mask misses the character's outline: raise `--mar
 ## 5. Anchors: what stays put when the character grows
 
 - `feet` (default): the lowest point of the mask, smoothed over time, stays on the ground. Use it
-  for anything walking or standing on a floor.
+  for anything walking or standing on a floor with the feet in view. During a jump the feet
+  anchor follows the feet up, so the bigger character jumps exactly as high (in pixels) as the
+  original.
+- `ground`: the character stays on one ground row, but is free to walk, run and jump along it.
+  Use it for characters that travel across the shot, and for medium shots where the feet are
+  below the frame. Thunkin works out the row from the frames where the feet are visible; when the
+  feet are never visible, give it yourself as `ground:Y`, where Y is the row the feet would touch,
+  even if it is below the frame (for example `--anchor ground:402` in a 360-pixel-high clip).
+  Without it Thunkin stops and asks rather than guessing. In a jump the bigger character jumps
+  proportionally higher (1.4 times as big, 1.4 times as high), as if the whole world were scaled.
+  If the camera tilts and the plate stage measured it, the row moves with the scene; otherwise
+  Thunkin warns for panning shots.
 - `centroid`: the middle of the body stays put. For flying or swimming characters.
 - `point:FRAME:X:Y`: a fixed spot (for example the ground under a character who jumps on the
-  spot, or a character whose feet are cut off by the frame: give the row the feet would touch,
-  even below the frame). In this version the point is fixed in the frame; it does not follow a
-  panning camera or a character who travels, so use it only for characters that stay roughly in
-  place. `feet` is wrong when the character leaves the ground (a jump) or when the feet are
-  outside the frame; Thunkin warns when it detects the second case.
+  spot). The point is fixed in the frame; it does not follow a panning camera or a character who
+  travels, so use it only for characters that stay roughly in place.
+
+Which one: feet in view and on the ground, `feet`. Walking across the shot, jumping, or feet cut
+off by the frame, `ground` (with `ground:Y` if the feet are never in view). Not standing on
+anything, `centroid`. `feet` is wrong when the feet are outside the frame; Thunkin warns when it
+detects that.
 
 If the enlarged character shivers, raise `--smoothing-frames`. If the enlarged character would
 leave the frame it is clipped there, and Thunkin warns.
@@ -129,4 +142,5 @@ any of them: `thunkin init`, `shots detect`, `segment add-click` / `segment run`
 | `ffmpeg not found` | install ffmpeg or `pip install imageio-ffmpeg` |
 | `was made from a different input` | use a new project directory for a different clip |
 | `sam2 is not available ... Falling back to the colorkey backend` | install the extra and fetch the weights, or accept colorkey on synthetic clips |
+| `anchor 'ground': the character's feet are cut off by the bottom frame edge in every frame` | give the floor row: `--anchor ground:Y` (`run`) or `--ground-y Y` (`transform run`) |
 | `shot s000 already has downstream data` | `--force shots` deletes the old shots and what was built on them |
