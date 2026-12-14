@@ -128,3 +128,28 @@ def test_stage_log_records_the_expansion(tiny_video, tmp_path, monkeypatch):
     assert rec["expansion"] == {"frame": 5, "mode": "mask", "chosen": 0}
     log = read_stage_log(project.logs_dir, "segment")
     assert log["entries"]["s001/c1"]["expansion"]["chosen"] == 0
+
+
+def test_correct_mask_removes_and_adds_parts():
+    from thunkin.segment.expand import correct_mask, part_under_click
+
+    tracked = np.zeros((40, 40), np.uint8)
+    tracked[5:35, 10:20] = 255  # body
+    tracked[0:5, 12:18] = 255  # head
+    head = np.zeros((40, 40), bool)
+    head[0:5, 12:18] = True
+    whole = tracked > 0
+    arm = np.zeros((40, 40), bool)
+    arm[10:14, 20:30] = True
+    # the part under a click is the smallest candidate containing it
+    assert np.array_equal(part_under_click([whole, head], 14, 2), head)
+    assert part_under_click([head], 30, 30) is None
+    neg, pos = PointPrompt(3, 14, 2, 0), PointPrompt(3, 25, 12, 1)
+    out = correct_mask(tracked, [neg, pos], [head, arm])
+    assert not out[0:5].any()  # head gone, with its 1 px border
+    assert out[10:14, 20:30].all() and out[20, 15]
+    # clicks that agree with the mask change nothing; a missing part is ignored
+    agree = correct_mask(
+        tracked, [PointPrompt(3, 15, 20, 1), PointPrompt(3, 35, 35, 0)], [None, None]
+    )
+    assert np.array_equal(agree, whole)
