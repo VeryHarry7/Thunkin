@@ -45,8 +45,13 @@ follow frame 60.
 
 A prompted frame after the first is a **correction**: tracking is carried forward to it from
 the previous prompted frame and its clicks refine that mask, so a lone negative click removes
-a wrong part rather than starting from nothing. (sam2: clicks added to an already-tracked
-frame, as in the SAM 2 demo. colorkey: the propagated mask minus regions under negative clicks
+a wrong part rather than starting from nothing. (sam2, `correction="mask"`, default since WP-03c: each click
+that disagrees with the tracked mask is resolved to the image model's smallest candidate under
+it, which is removed (negative) or added (positive), and the frame is re-prompted with the
+corrected mask. Measured: SAM 2 given the clicks alone left a clicked head in place, 14-63 px
+changed, whether the session started from the expanded mask or from the click.
+`correction="clicks"` passes the clicks to the model as in the SAM 2 demo.
+colorkey: the propagated mask minus regions under negative clicks
 plus regions under positive clicks, with no new colours admitted.) If the first prompted frame
 has only negative clicks, it inherits from the first frame that has a positive click.
 
@@ -97,6 +102,27 @@ fractions of the character's height, not fixture colours.
 not a scaled copy of the floor and fails the channel-agreement test: the method returns no
 shadow and warns; use `shadow_method="backend"` for it. A painted shadow that is a uniform
 multiplicative tint is found like a physical one, with its hard edge.
+
+### Measured (WP-03c, all frames, seed-0 fixtures, default prompts)
+
+sam2 Hiera-Tiny on CPU, `one_click="mask"`, 4 shared cores. `shadow_iou` from the harness;
+precision and recall are pixel totals over all frames. Times are noisy (other jobs shared the
+CPU): "stage s" is the whole stage, "shadow s" the shadow step alone.
+
+| Fixture | shadow method | shadow_iou (target >= 0.60) | precision | recall | frames with a shadow | stage s | shadow s |
+|---|---|---|---|---|---|---|---|
+| F04 | auto (= photometric on sam2 masks) | **0.9904** | 0.9971 | 0.9933 | 72 / 72 | 996.1 | 6.7 |
+| F04 | backend (sam2 follows the click) | 0.1150 | 0.1827 | 0.2044 | 72 | 841.8 | 513.5 |
+| F04 | filter (sam2 proposal, darkening test) | 0.1805 | 0.8121 | 0.2041 | 30 | 779.1 | 278.8 + 6.6 |
+| F04 | box (click + box below the feet) | 0.0548 | 0.0557 | 0.6849 | 72 | 289.6 | 146.7 |
+| F01, probe click below the feet (no shadow) | auto | n/a (both empty) | — | — | **0 / 72** | 159.7 | 6.9 |
+| F01, same probe | backend | 0.0 | 0.0 | — | 72 / 72 | 293.4 | 146.0 |
+
+On colorkey character masks (CPU, no model): photometric 0.9899 (precision 0.9987, recall
+0.9913), filter 0.9586, colorkey's own shadow 0.5963 (unchanged; a strict xfail against the
+new target); on F01 with the probe click, photometric and filter give no shadow, colorkey's
+own shadow mode marks 71 of 72 frames. sam2's box prompt selects the floor plank, and the
+filter cannot add what SAM 2 missed, so `auto` uses the photometric mask alone.
 
 ## Backends
 
@@ -395,10 +421,18 @@ reported.
   close-up character covering more than half the frame is rejected, and the backend falls back
   to the model's own choice (usually a part) with a warning: raise `max_area_frac` or click
   several parts.
-- **sam2 shadows are weak**: one click on F04's soft shadow gives IoU 0.115 (colorkey 0.596).
-  SAM finds no crisp edge on a soft shadow over textured floor. Shadow clicks are not expanded
-  (expansion chose the floor). Add several shadow clicks, or use colorkey's shadow mode on
-  static shots.
+- **sam2's own shadow is weak** (`shadow_method="backend"`): one click on F04's soft shadow
+  gives IoU 0.115; with a box below the feet 0.055 (it takes the floor). The stage's default
+  for sam2 is therefore the photometric shadow (0.9904 on F04). That method needs a static
+  background behind the shadow: frames with camera motion fall back to sam2's shadow (with a
+  warning), and it is unmeasured on pans because no fixture has a shadow and a pan. It finds no
+  shadow painted in its own colour (not a darkening of the floor); use `--shadow-method
+  backend` there. A shadow standing still for most of the shot under a character that does not
+  move leaves too few frames for the background (`min_samples` = 3): no photometric shadow on
+  those pixels. Not run on real footage.
+- The photometric threshold (half the core darkness) is the same rule the fixtures use to make
+  their hard GT shadow (coverage >= 0.5), which flatters the F04 number; on real footage the
+  "right" edge of a soft shadow is a judgement call.
 - sam2 on occlusion entry and exit: the frames where only a sliver of the character is visible
   (F03 57–68) score 0.71–0.93 and their bottom row is off by up to 62 px (colorkey: the same).
 - sam2 on CPU is slow: 1.8–6.0 s per frame measured on 4 cores (a 10 s, 24 fps shot takes
