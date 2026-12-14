@@ -352,6 +352,41 @@ def _recorded_anchor_y(c: _Ctx, edit_id: str, first: int, last: int) -> list[flo
     return [ys.get(t, math.nan) for t in range(first, last + 1)]
 
 
+def _recorded_anchor_mode(c: _Ctx, edit_id: str) -> str | None:
+    """`mode` of the recorded anchors (first shot that has them), or None."""
+    for sid in c.project.shot_ids():
+        p = c.project.anchors_json_path(sid, c.char, edit_id)
+        if p.is_file():
+            return json.loads(p.read_text()).get("mode")
+    return None
+
+
+def _cut_off_contact(
+    out: dict[int, np.ndarray], gt: dict[int, np.ndarray], anchors: dict, factor: float
+) -> tuple[float, str]:
+    """ground_contact_error where the feet are below the frame edge (grounded, contact not
+    visible): the output's feet row is not visible, so it is inferred from the top row and the
+    factor, `top_out - 1 + factor * (gt_y - top_src + 1)` (pixel rows; the source character
+    spans top_src - 0.5 .. gt_y + 0.5), and compared with the GT ground row. Frames whose
+    output touches the top edge are skipped."""
+    errs = []
+    for t, o in out.items():
+        a = anchors[str(t)]
+        if not (a["grounded"] and not a["contact_visible"]) or not np.any(gt[t]):
+            continue
+        rows_o = np.flatnonzero(o.any(axis=1))
+        if len(rows_o) == 0 or rows_o[0] == 0:
+            continue
+        top_src = float(np.flatnonzero(gt[t].any(axis=1))[0])
+        bottom = float(rows_o[0]) - 1.0 + factor * (a["y"] - top_src + 1.0)
+        errs.append(abs(bottom - a["y"]))
+    if not errs:
+        raise M.NoData("ground_contact_error: no grounded frame with a visible output")
+    return float(
+        np.mean(errs)
+    ), f"feet cut off: feet row inferred from the top row ({len(errs)} frames)"
+
+
 def _eval_scale(c: _Ctx) -> None:
     for edit_id in c.edit_ids():
         _scale_edit(c, edit_id)
@@ -387,19 +422,27 @@ def _scale_edit(c: _Ctx, edit_id: str) -> None:
         grounded.append(bool(a["grounded"] and a["contact_visible"] and has_gt))
     c.measure("scale", "scale_accuracy", lambda: M.scale_accuracy(src, out, factor), **params)
     rec = _recorded_anchor_y(c, edit_id, min(out), max(out))
+    if rec is not None and _recorded_anchor_mode(c, edit_id) == "ground":
+        # a ground anchor stays on the ground row by design (also mid-jump and with the feet
+        # below the frame), so its reference is the GT ground row wherever the character is seen
+        ref = [
+            a if np.any(gt[t]) else math.nan
+            for t, a in zip(range(min(out), max(out) + 1), gt_y, strict=True)
+        ]
 
     def jitter() -> tuple[float, str]:
         if rec is None:
             return M.anchor_jitter(bottom, ref), "FALLBACK (output mask)"
         return M.anchor_jitter(rec, ref), "anchors: recorded by transform stage"
 
+    def contact() -> float | tuple[float, str]:
+        try:
+            return M.ground_contact_error(bottom, gt_y, grounded)
+        except M.NoData:
+            return _cut_off_contact(out, gt, anchors, factor)
+
     c.measure("scale", "anchor_jitter", jitter, **params)
-    c.measure(
-        "scale",
-        "ground_contact_error",
-        lambda: M.ground_contact_error(bottom, gt_y, grounded),
-        **params,
-    )
+    c.measure("scale", "ground_contact_error", contact, **params)
 
 
 def _edit_identity(c: _Ctx, edit_id: str) -> tuple[float, str]:
