@@ -430,6 +430,13 @@ reported.
   backend` there. A shadow standing still for most of the shot under a character that does not
   move leaves too few frames for the background (`min_samples` = 3): no photometric shadow on
   those pixels. Not run on real footage.
+- **sam2 does not keep frames owned by an earlier prompt bit-identical** when a later prompted
+  frame is added: on F09 (WP-03's corrective test run with sam2, clicks at frame 50) frames
+  0–23 changed by 1–121 px, because the first run's backward pass from frame 26 ran after a
+  longer forward pass and the model's memory differs. colorkey keeps them identical. The
+  frames frame 50 owns changed (39–71); IoU there 0.9676 before, 0.9660 after; F09 overall
+  0.9679 (passes). The corrective clicks there already agreed with the tracked mask (the other
+  figure was not in it), so `correction="mask"` changed nothing: same numbers with "clicks".
 - The photometric threshold (half the core darkness) is the same rule the fixtures use to make
   their hard GT shadow (coverage >= 0.5), which flatters the F04 number; on real footage the
   "right" edge of a soft shadow is a judgement call.
