@@ -4,7 +4,7 @@ import logging
 import shutil
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -21,9 +21,50 @@ from thunkin.io.stagelog import update_stage_log
 from thunkin.segment.postprocess import PostProcess, postprocess
 from thunkin.segment.prompts import load_prompts
 from thunkin.segment.propagation import check_prompts
+from thunkin.segment.shadow import (
+    ShadowParams,
+    character_height,
+    filter_by_darkening,
+    photometric_shadow,
+    search_region,
+)
 from thunkin.types import FrameSource, Mask, PointPrompt, ShotSpan
 
 log = logging.getLogger("thunkin.segment")
+
+SHADOW_METHODS = ("auto", "backend", "photometric", "filter", "box")
+"""How the shadow mask is made from the user's shadow clicks (see `run_segment`)."""
+
+
+class _LazyFrames(Mapping[int, np.ndarray]):
+    """Read-only frame mapping over a FrameSource, so long shots are not held in memory."""
+
+    def __init__(self, frames: FrameSource) -> None:
+        self._src = frames
+        span = frames.frame_range()
+        self._keys = range(span.start_frame, span.end_frame + 1)
+
+    def __getitem__(self, t: int) -> np.ndarray:
+        if t not in self._keys:
+            raise KeyError(t)
+        return self._src.get(t)
+
+    def __iter__(self) -> Iterator[int]:
+        return iter(self._keys)
+
+    def __len__(self) -> int:
+        return len(self._keys)
+
+
+def shadow_box(
+    char_mask: Mask, height: float, params: ShadowParams | None = None
+) -> list[float] | None:
+    """[x0, y0, x1, y1] of the shadow search region below and beside the feet, or None."""
+    region = search_region(char_mask > 0, height, params or ShadowParams())
+    ys, xs = np.nonzero(region)
+    if xs.size == 0:
+        return None
+    return [float(xs.min()), float(ys.min()), float(xs.max()), float(ys.max())]
 
 
 def check_masks(masks: dict[int, Mask], span: ShotSpan, size: tuple[int, int], who: str) -> None:
@@ -61,6 +102,8 @@ def run_segment(
     post: PostProcess | None = None,
     backend_kwargs: dict[str, Any] | None = None,
     subtract_occluders: bool = True,
+    shadow_method: str = "auto",
+    shadow_params: ShadowParams | None = None,
     progress: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Segment the character (and its shadow and occluders, if prompted) in one shot.
@@ -69,8 +112,24 @@ def run_segment(
     directories whose prompts were deleted, and records the run in logs/segment.json.
     Occluder masks are subtracted from the character and shadow masks: an
     occluder is in front by definition, so its pixels are never visible character pixels.
+    Shadow clicks are turned into a shadow mask by `shadow_method`:
+    - "backend": the backend segments the shadow from the clicks, like any object;
+    - "photometric": `shadow.photometric_shadow` on the source frames and the character masks
+      (no model; needs a static background behind the shadow);
+    - "filter": the backend's shadow, kept only where the pixels are a near-uniform darkening of
+      the background (`shadow.filter_by_darkening`);
+    - "box": sam2 only; the clicks plus a box below and beside the character's feet on each
+      shadow-click frame;
+    - "auto" (default): "photometric" for sam2, falling back to the backend's shadow on frames
+      that have no static background (a warning names them; a positive shadow click with no
+      darkening under it only warns: precision first); "backend" for every other backend
+      (colorkey is a fixture backend and is unchanged).
     Returns the log record.
     """
+    if shadow_method not in SHADOW_METHODS:
+        raise UserInputError(f"shadow_method must be one of {SHADOW_METHODS}: {shadow_method!r}")
+    if shadow_method == "box" and backend != "sam2":
+        raise UserInputError("shadow_method 'box' needs the sam2 backend")
     t_start = time.perf_counter()
     post = post or PostProcess()
     say = progress or (lambda _msg: None)
@@ -109,8 +168,12 @@ def run_segment(
     for occ_id, pts in prompts.occluders.items():
         if pts:
             raw[f"occluders/{occ_id}"] = segment(occ_seg, pts, f"occluder {occ_id}")
+    shadow_rec: dict[str, Any] | None = None
     if prompts.shadow:
-        raw["shadow"] = segment(make("shadow"), prompts.shadow, "shadow")
+        raw["shadow"], shadow_rec = _segment_shadow(
+            frames, raw["character"], prompts.shadow, backend, shadow_method, shadow_params,
+            lambda: make("shadow"), segment, timings, warnings,
+        )  # fmt: skip
 
     t = time.perf_counter()
     masks = {k: postprocess(v, post) for k, v in raw.items()}
@@ -168,6 +231,7 @@ def run_segment(
         "empty_frames": len(empty),
         "timings": timings,
         **({"expansion": expansion} if expansion else {}),
+        **({"shadow": shadow_rec} if shadow_rec else {}),
         "warnings": warnings,
     }
     for w in warnings:
@@ -180,6 +244,69 @@ def run_segment(
     }
     update_stage_log(project.logs_dir, "segment", f"{shot_id}/{char_id}", record, latest=latest)
     return record
+
+
+def _segment_shadow(
+    frames: FrameSource,
+    char_masks: dict[int, Mask],
+    clicks: list[PointPrompt],
+    backend: str,
+    method: str,
+    params: ShadowParams | None,
+    make: Callable[[], Any],
+    segment: Callable[[Any, list[PointPrompt], str], dict[int, Mask]],
+    timings: dict[str, float],
+    warnings: list[str],
+) -> tuple[dict[int, Mask], dict[str, Any]]:
+    """The shadow mask for every frame by `method` (see `run_segment`) and its log record."""
+    chosen = method if method != "auto" else ("photometric" if backend == "sam2" else "backend")
+    rec: dict[str, Any] = {"method": chosen, "requested": method}
+    lazy = _LazyFrames(frames)
+    if chosen == "backend":
+        return segment(make(), clicks, "shadow"), rec
+    if chosen == "box":
+        seg = make()
+        height = character_height(char_masks)
+        boxes = {}
+        for f in sorted({c.frame for c in clicks}):
+            box = shadow_box(char_masks[f], height, params)
+            if box is not None:
+                boxes[f] = box
+        rec["boxes"] = {str(f): [round(v, 1) for v in b] for f, b in boxes.items()}
+        t = time.perf_counter()
+        masks = seg.segment(frames, clicks, boxes=boxes)
+        timings["shadow_s"] = round(time.perf_counter() - t, 3)
+        return masks, rec
+    if chosen == "filter":
+        proposal = segment(make(), clicks, "shadow")
+        t = time.perf_counter()
+        masks, info = filter_by_darkening(proposal, lazy, char_masks, clicks, params)
+        timings["shadow_filter_s"] = round(time.perf_counter() - t, 3)
+        return masks, {**rec, **info, "method": chosen}
+    t = time.perf_counter()
+    masks, info = photometric_shadow(lazy, char_masks, clicks, params)
+    timings["shadow_photometric_s"] = round(time.perf_counter() - t, 3)
+    moving = info.pop("moving_frames", [])
+    rec.update({k: v for k, v in info.items() if k != "method"})
+    if method != "auto":
+        return masks, rec
+    missed = [c for c in clicks if c.label == 1 and not masks[c.frame][c.y, c.x]]
+    if missed:  # precision first: no darkening under the click is evidence, not a failure
+        warnings.append(
+            f"shadow: no darkening of the background under {len(missed)} positive shadow "
+            "click(s); if the shadow is painted in its own colour, re-run with "
+            "shadow_method='backend'"
+        )
+    if moving:  # the photometric test cannot judge these frames: use the backend's shadow
+        backend_masks = segment(make(), clicks, "shadow")
+        for t_ in moving:
+            masks[t_] = backend_masks[t_]
+        rec["fallback"] = {"to": backend, "frames": _ranges(moving)}
+        warnings.append(
+            f"shadow: {len(moving)} frames have no static background behind the shadow; "
+            f"using the {backend} shadow there"
+        )
+    return masks, rec
 
 
 _COLORS = {"character": (255, 70, 60), "shadow": (60, 110, 255), "occluders": (255, 220, 40)}

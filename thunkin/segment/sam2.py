@@ -253,8 +253,19 @@ class Sam2Segmenter:
         log.info("sam2 one-click expansion: %s", self.last_expansion)
         return masks[idx]
 
-    def segment(self, frames: FrameSource, prompts: Sequence[PointPrompt]) -> dict[int, Mask]:
-        """A 0/255 mask for every frame of `frames`, keyed by global frame index."""
+    def segment(
+        self,
+        frames: FrameSource,
+        prompts: Sequence[PointPrompt],
+        *,
+        boxes: dict[int, list[float]] | None = None,
+    ) -> dict[int, Mask]:
+        """A 0/255 mask for every frame of `frames`, keyed by global frame index.
+
+        `boxes` (optional, not part of the Segmenter protocol): {prompted frame: [x0, y0, x1,
+        y1]} in full-resolution pixels, given to the model with that frame's clicks. The segment
+        stage uses it for the shadow (`shadow_method="box"`). A box replaces the one-click
+        expansion on its frame."""
         torch = self._torch
         self.last_expansion = None
         span = frames.frame_range()
@@ -283,8 +294,11 @@ class Sam2Segmenter:
                         step(t)
                 pts = [[[float(c.x), float(c.y)] for c in run.prompts]]
                 labels = [[int(c.label) for c in run.prompts]]
+                box = (boxes or {}).get(p)
                 chosen = (
-                    None if tracked_to is not None else self.expand(video[p - start], run.prompts)
+                    None
+                    if tracked_to is not None or box is not None
+                    else self.expand(video[p - start], run.prompts)
                 )
                 inputs: dict[str, Any] = {
                     "obj_ids": 1,
@@ -295,6 +309,8 @@ class Sam2Segmenter:
                     inputs = {"obj_ids": [1], "input_masks": [chosen]}
                 elif chosen is not None and self.one_click == "box":
                     inputs["input_boxes"] = [[box_from_mask(chosen)]]
+                elif box is not None:
+                    inputs["input_boxes"] = [[[float(v) for v in box]]]
                 self._processor.add_inputs_to_inference_session(
                     inference_session=session, frame_idx=p - start, **inputs
                 )
