@@ -8,7 +8,7 @@ Revised 2026-12-13 for the prompted-regeneration goal (DECISIONS D20–D22). Sta
 
 ```
 WP-00 scaffold [merged]
-  ├── WP-01 fixtures [merged] ── WP-12 eval harness [merged] ── WP-12b [merged], WP-12c [in progress]
+  ├── WP-01 fixtures [merged] ── WP-12 eval harness [merged] ── WP-12b [merged], WP-12c [merged]
   ├── WP-02 shots [merged]
   ├── WP-03 segmentation [merged] ── WP-03b one-click sam2 [in progress]
   │     └── WP-04 clean plate [merged]
@@ -28,7 +28,7 @@ Dropped: WP-08 proportion warp (D20). Deferred: generative cleanup pass (was par
 
 | Wave | Packages | Precondition |
 |---|---|---|
-| now | WP-03b, WP-12c | none |
+| done | WP-03b, WP-12c (merged 2026-12-13) | — |
 | on hold | WP-10 (lead's call, 2026-12-13: finish Phase 1 stages first; provider not yet chosen) | lead resumes it |
 | next | WP-10 real-provider adapter | lead picks a provider (DECISIONS O12) and adds its key via the environment's credential store |
 | then | WP-11 | M1 signed off (real clips, sam2) and M2 |
