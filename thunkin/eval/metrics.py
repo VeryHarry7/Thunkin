@@ -99,6 +99,28 @@ def mask_iou(pred: Mapping[int, np.ndarray], gt: Mapping[int, np.ndarray]) -> fl
     return float(np.mean(scores))
 
 
+def shadow_iou(pred: Mapping[int, np.ndarray], gt: Mapping[int, np.ndarray]) -> float:
+    """Mean IoU of the shadow mask over frames where the prediction or the GT is non-empty.
+
+        IoU_t = |P_t AND G_t| / |P_t OR G_t|,    shadow_iou = mean over {t : P_t OR G_t non-empty}
+
+    Unlike `mask_iou`, a frame with an empty GT shadow but a predicted one scores 0, so a shadow
+    invented where there is none (or kept after the real one is gone) is penalised; frames where
+    both are empty are skipped. The GT dict decides which frames are evaluated; `pred` must hold
+    each of them. Raises NoData when every frame is empty in both.
+    """
+    scores = []
+    for t, g in gt.items():
+        g = np.asarray(g) > 0
+        p = np.asarray(_need(pred, t, "shadow_iou prediction")) > 0
+        union = np.count_nonzero(p | g)
+        if union:
+            scores.append(np.count_nonzero(p & g) / union)
+    if not scores:
+        raise NoData("shadow_iou: the predicted and GT shadows are empty on every frame")
+    return float(np.mean(scores))
+
+
 def mask_boundary(mask: np.ndarray) -> np.ndarray:
     """One-pixel inner boundary: set pixels with at least one unset 8-neighbour.
 

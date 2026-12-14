@@ -313,3 +313,21 @@ def test_occluder_spill_hand_case():
         M.occluder_spill({}, {0: gt})
     with pytest.raises(M.NoData):
         M.occluder_spill({0: gt}, {})
+
+
+def test_shadow_iou_hand_case():
+    g = np.zeros((10, 10), np.uint8)
+    g[2:4, 2:6] = 255  # 8 px
+    p = np.zeros_like(g)
+    p[2:4, 4:8] = 255  # 8 px, 4 shared -> IoU 4/12
+    empty = np.zeros_like(g)
+    assert M.shadow_iou({0: g}, {0: g}) == 1.0
+    assert M.shadow_iou({0: p}, {0: g}) == pytest.approx(4 / 12)
+    # both empty: skipped; a shadow where GT has none: 0 for that frame
+    assert M.shadow_iou({0: g, 1: empty}, {0: g, 1: empty}) == 1.0
+    assert M.shadow_iou({0: g, 1: p}, {0: g, 1: empty}) == pytest.approx(0.5)
+    assert M.shadow_iou({0: empty}, {0: g}) == 0.0
+    with pytest.raises(M.NoData):
+        M.shadow_iou({0: empty}, {0: empty})
+    with pytest.raises(ValueError, match="missing frame"):
+        M.shadow_iou({}, {0: g})

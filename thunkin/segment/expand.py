@@ -143,3 +143,36 @@ def wants_expansion(clicks: Sequence[PointPrompt]) -> bool:
     """Expand only the ambiguous case: exactly one positive click on the frame (negative
     clicks allowed). Several positive clicks already say what the user means."""
     return sum(1 for c in clicks if c.label == 1) == 1
+
+
+def part_under_click(candidates: Sequence[np.ndarray], x: int, y: int) -> np.ndarray | None:
+    """The smallest non-empty candidate that contains (x, y): the clicked part, or None."""
+    hits = [m > 0 for m in candidates if (m > 0).any() and m[y, x]]
+    return min(hits, key=lambda m: int(m.sum())) if hits else None
+
+
+def correct_mask(
+    tracked: np.ndarray,
+    clicks: Sequence[PointPrompt],
+    parts: Sequence[np.ndarray | None],
+) -> np.ndarray:
+    """Apply corrective clicks to an already-tracked mask (a later prompted frame).
+
+    `parts[i]` is the part under `clicks[i]` (`part_under_click`). A negative click inside the
+    mask removes its part (dilated by 1 px, so the part's outline goes too); a positive click
+    outside the mask adds its part. Clicks that already agree with the mask change nothing.
+    Negative clicks win over positive ones. Returns a bool mask."""
+    m = tracked > 0
+    h, w = m.shape
+    kernel = np.ones((3, 3), np.uint8)
+    add = np.zeros_like(m)
+    remove = np.zeros_like(m)
+    for c, part in zip(clicks, parts, strict=True):
+        if part is None:
+            continue
+        x, y = min(max(c.x, 0), w - 1), min(max(c.y, 0), h - 1)
+        if c.label == 1 and not m[y, x]:
+            add |= part
+        elif c.label == 0 and m[y, x]:
+            remove |= cv2.dilate(part.astype(np.uint8), kernel) > 0
+    return (m | add) & ~remove

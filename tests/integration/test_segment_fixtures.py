@@ -37,6 +37,8 @@ def test_colorkey_meets_segment_targets(fixture_set, tmp_path, fid):
     report = _segment_copy(fixture_set, fid, tmp_path)
     if fid == "F03":  # colorkey's occluder spill is asserted separately below (D17, D19)
         report = Report([r for r in report.results if r.metric != "occluder_spill"])
+    if fid == "F04":  # colorkey's shadow is asserted separately below (WP-03c)
+        report = Report([r for r in report.results if r.metric != "shadow_iou"])
     assert_targets(report, "segment", [fid])
 
 
@@ -52,6 +54,20 @@ def test_colorkey_f03_occluder_spill(fixture_set, tmp_path):
     assert len(spill) == 1 and spill[0].value is not None
     # Measured with the fixture's default prompts: 0.1077 (10.8 percent of the frame) vs 0.001.
     assert_targets(Report(spill), "segment")
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="colorkey's F04 shadow measures 0.5963 against the provisional 0.60 shadow_iou target "
+    "added by WP-03c, which took colorkey's number as its reference; colorkey is a fixture/CI "
+    "backend (D17) and is not tuned",
+)
+def test_colorkey_f04_shadow_iou(fixture_set, tmp_path):
+    report = _segment_copy(fixture_set, "F04", tmp_path)
+    rows = [r for r in report.rows("segment", ["F04"]) if r.metric == "shadow_iou"]
+    assert len(rows) == 1 and rows[0].value is not None
+    assert_targets(Report(rows), "segment")
 
 
 @pytest.mark.xfail(
@@ -94,3 +110,47 @@ def test_corrective_clicks_on_second_frame_change_f09(fixture_set, tmp_path):
     iou_after = mask_iou({i: after[i] for i in owned}, {i: gt[i] for i in owned})
     assert iou_after > iou_before
     assert_targets(evaluate(root, gt_dir, stages=["segment"]), "segment", ["F09"])
+
+
+@pytest.mark.parametrize("method", ["photometric", "filter"])
+def test_photometric_shadow_on_f04_meets_the_shadow_target(fixture_set, tmp_path, method):
+    """The model-free shadow methods (WP-03c), run here on colorkey's character masks; with sam2
+    the same code runs on sam2's masks (scripts/segment_fixture_eval.py)."""
+    root = tmp_path / "F04"
+    shutil.copytree(fixture_set.project_dir("F04"), root)
+    project = Project.open(root)
+    rec = run_segment(project, "s001", "c1", backend="colorkey", shadow_method=method)
+    assert rec["shadow"]["method"] == method
+    report = evaluate(root, fixture_set.gt_dir("F04"), stages=["segment"])
+    rows = [r for r in report.rows("segment", ["F04"]) if r.metric == "shadow_iou"]
+    assert_targets(Report(rows), "segment")
+
+
+def test_shadow_method_auto_keeps_colorkey_and_rejects_unknown(fixture_set, tmp_path):
+    from thunkin.errors import UserInputError
+
+    root = tmp_path / "F04"
+    shutil.copytree(fixture_set.project_dir("F04"), root)
+    project = Project.open(root)
+    rec = run_segment(project, "s001", "c1", backend="colorkey")
+    assert rec["shadow"] == {"method": "backend", "requested": "auto"}
+    with pytest.raises(UserInputError, match="shadow_method"):
+        run_segment(project, "s001", "c1", backend="colorkey", shadow_method="nope")
+    with pytest.raises(UserInputError, match="sam2"):
+        run_segment(project, "s001", "c1", backend="colorkey", shadow_method="box")
+
+
+def test_photometric_shadow_invents_nothing_on_f01(fixture_set, tmp_path):
+    """A shadow click on F01's floor, which has no shadow: the photometric mask stays empty and
+    the stage warns instead of falling back to a model."""
+    root = tmp_path / "F01"
+    shutil.copytree(fixture_set.project_dir("F01"), root)
+    project = Project.open(root)
+    char = load_prompts(project, "s001", "c1").character[0]
+    gt = read_gt_masks(fixture_set.gt_dir("F01"))[char.frame] > 0
+    ys, xs = np.nonzero(gt)
+    x = int(np.mean(xs[ys >= ys.max() - 2]))
+    add_click(project, "s001", "c1", PointPrompt(char.frame, x, int(ys.max()) + 6, 1), "shadow")
+    rec = run_segment(project, "s001", "c1", backend="colorkey", shadow_method="photometric")
+    assert rec["shadow"]["frames_with_shadow"] == 0
+    assert not any(m.any() for m in project.read_masks("s001", "c1", kind="shadow").values())

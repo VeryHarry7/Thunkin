@@ -127,6 +127,7 @@ def _run_segment(
     temporal_median: bool = False,
     fill_holes_px: int | None = None,
     min_component_px: int | None = None,
+    shadow_method: str = "auto",
 ) -> None:
     from thunkin.segment.postprocess import PostProcess
     from thunkin.segment.stage import run_segment
@@ -147,6 +148,7 @@ def _run_segment(
         backend=backend,
         device=device,
         post=post,
+        shadow_method=shadow_method,
         progress=lambda msg: typer.echo(msg, err=True),
     )
     t = rec["timings"]
@@ -181,6 +183,15 @@ def segment_run(
         int | None,
         typer.Option(help="Drop separate blobs smaller than this many pixels (largest is kept)."),
     ] = None,
+    shadow_method: Annotated[
+        str,
+        typer.Option(
+            help="How shadow clicks become a shadow mask: auto (sam2: find the darkened floor "
+            "near the feet; colorkey: backend), backend (the model follows the click), "
+            "photometric, filter, or box (sam2 only). Use backend for a shadow painted in its "
+            "own colour."
+        ),
+    ] = "auto",
 ) -> None:
     """Track the character through the shot from the clicks saved in prompts.json.
 
@@ -189,8 +200,9 @@ def segment_run(
     """
     try:
         _run_segment(
-            project, shot, char, backend, device, temporal_median, fill_holes_px, min_component_px
-        )
+            project, shot, char, backend, device, temporal_median, fill_holes_px,
+            min_component_px, shadow_method,
+        )  # fmt: skip
     except ThunkinError as exc:
         raise _fail(exc) from exc
 

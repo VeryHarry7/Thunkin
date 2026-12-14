@@ -111,14 +111,12 @@ def test_sam2_one_click_selects_the_whole_figure(sam2, mode, tmp_path):
     assert float(np.mean(ious)) >= 0.92, ious
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="WP-03b measured: a lone negative click on the head at a later frame did not remove "
-    "the head (mask still 255 there); only-first-frame expansion holds (handoff WP-03b)",
-)
 def test_sam2_corrective_clicks_after_one_click(sam2, tmp_path):
-    """A later prompted frame is a correction, not a new expansion: its clicks are passed as
-    clicks, and a negative click there removes the clicked part on that frame."""
+    """A later prompted frame is a correction, not a new expansion, and a negative click there
+    removes the clicked part on that frame. WP-03c measured that the model alone does not do
+    this, with or without the mask-prompt start (one_click "mask" and "off": the clicked pixel
+    stays 255, 14-63 px change), so `correction="mask"` (default) removes the part under the
+    click from the tracked mask and re-prompts the frame with the result."""
     clip = render("baseline")
     project = to_project(clip, tmp_path)
     frames, p = _short_shot(project, clip, 0, 6)
@@ -133,7 +131,33 @@ def test_sam2_corrective_clicks_after_one_click(sam2, tmp_path):
     masks = sam2.segment(frames, [*one, neg])
     assert sam2.last_expansion["frame"] == p  # only the first prompted frame was expanded
     assert first[t][hy, hx] == 255 and masks[t][hy, hx] == 0
+    (fix,) = sam2.last_corrections
+    assert fix["frame"] == t and fix["area_after"] < fix["area_before"]
+    # the whole head goes, not only the clicked pixel: nothing is left in the top 20 rows
+    assert not masks[t][top : top + 20].any()
     assert all(np.array_equal(first[i], masks[i]) for i in range(p, p + 4))  # owned by p
+
+
+def test_sam2_correction_clicks_mode_keeps_the_model_behaviour(sam2, tmp_path):
+    """correction="clicks" passes corrective clicks to the model unchanged (WP-03b behaviour):
+    measured, the lone negative head click then leaves the head in place."""
+    clip = render("baseline")
+    project = to_project(clip, tmp_path)
+    frames, p = _short_shot(project, clip, 0, 6)
+    one = [PointPrompt(**c) for c in clip.prompts["character"]]
+    first = sam2.segment(frames, one)
+    t = p + 6
+    ys, xs = np.nonzero(first[t])
+    top = int(ys.min())
+    head = [(x, y) for x, y in zip(xs, ys, strict=True) if y <= top + 4]
+    hx, hy = head[len(head) // 2]
+    sam2.correction = "clicks"
+    try:
+        masks = sam2.segment(frames, [*one, PointPrompt(t, int(hx), int(hy), 0)])
+    finally:
+        sam2.correction = "mask"
+    assert sam2.last_corrections == []
+    assert masks[t][top : top + 20].any()
 
 
 def test_sam2_never_expands_shadow_clicks(sam2):

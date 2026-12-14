@@ -28,6 +28,16 @@ Several positive clicks, every later (corrective) prompted frame, and shadow cli
 largest plausible candidate for a shadow click on F04 was the floor (shadow IoU 0.013).
 The choice is kept in `last_expansion` for the stage log.
 
+Corrective clicks (`correction`): on a later prompted frame the tracked mask already exists.
+SAM 2 alone barely acts on a lone negative click there when the clicked part belongs to the
+tracked object (WP-03c: a negative click on the head changed 14-63 px and left the head,
+whether the session started from the expanded mask or from the click). With
+`correction="mask"` (default) every click that disagrees with the tracked mask is resolved to
+the part under it (the smallest image-model candidate containing it, `expand.correct_mask`):
+a negative click removes that part, a positive click outside the mask adds it, and the frame
+is re-prompted with the corrected mask. `"clicks"` passes the clicks to the model unchanged.
+The applied corrections are kept in `last_corrections`.
+
 Prompts and masks are in full-resolution pixel coordinates: the processor rescales the clicks
 to the model's 1024x1024 input and the masks back to the frame size.
 """
@@ -43,7 +53,14 @@ import numpy as np
 
 from thunkin import registry
 from thunkin.errors import BackendUnavailable
-from thunkin.segment.expand import Plausibility, box_from_mask, choose_candidate, wants_expansion
+from thunkin.segment.expand import (
+    Plausibility,
+    box_from_mask,
+    choose_candidate,
+    correct_mask,
+    part_under_click,
+    wants_expansion,
+)
 from thunkin.segment.propagation import plan
 from thunkin.types import FrameSource, Mask, PointPrompt
 
@@ -128,6 +145,7 @@ def weights_path(variant: str = "tiny", *, download: bool = False) -> Path:
 
 
 ONE_CLICK_MODES = ("mask", "box", "off")
+CORRECTION_MODES = ("mask", "clicks")
 
 
 @registry.register("segment", "sam2")
@@ -144,6 +162,8 @@ class Sam2Segmenter:
                  prompted frame is expanded to the whole character (module docstring).
     max_area_frac, max_border_frac, min_main_frac: plausibility limits for the expansion
                  candidates (`expand.Plausibility`).
+    correction:  "mask" (default) or "clicks": how clicks on a later prompted frame are applied
+                 (module docstring).
     """
 
     name = "sam2"
@@ -161,6 +181,7 @@ class Sam2Segmenter:
         max_area_frac: float = 0.5,
         max_border_frac: float = 0.25,
         min_main_frac: float = 0.9,
+        correction: str = "mask",
     ) -> None:
         try:
             import torch
@@ -175,7 +196,11 @@ class Sam2Segmenter:
             raise ValueError(f"target must be 'object', 'occluder' or 'shadow', got {target!r}")
         if one_click not in ONE_CLICK_MODES:
             raise ValueError(f"one_click must be one of {ONE_CLICK_MODES}, got {one_click!r}")
+        if correction not in CORRECTION_MODES:
+            raise ValueError(f"correction must be one of {CORRECTION_MODES}, got {correction!r}")
         self.one_click = one_click
+        self.correction = correction
+        self.last_corrections: list[dict[str, Any]] = []
         self.limits = Plausibility(max_area_frac, max_border_frac, min_main_frac)
         self.last_expansion: dict[str, Any] | None = None
         self.device = device
@@ -190,7 +215,8 @@ class Sam2Segmenter:
         self._processor = Sam2VideoProcessor.from_pretrained(path)
         self._model = Sam2VideoModel.from_pretrained(path).to(device, dtype=self._dtype).eval()
         self._image_model: Any = None
-        if one_click != "off" and target != "shadow":  # same checkpoint, image head: 3 candidates
+        if (one_click != "off" or correction == "mask") and target != "shadow":
+            # same checkpoint, image head: 3 candidates (expansion and corrective parts)
             self._image_processor = Sam2Processor.from_pretrained(path)
             self._image_model = Sam2Model.from_pretrained(path).to(device, dtype=self._dtype).eval()
 
@@ -202,6 +228,7 @@ class Sam2Segmenter:
             "target": self.target,
             "dtype": self.dtype_name,
             "one_click": self.one_click,
+            "correction": self.correction,
             **self.limits.as_dict(),
         }
 
@@ -253,10 +280,56 @@ class Sam2Segmenter:
         log.info("sam2 one-click expansion: %s", self.last_expansion)
         return masks[idx]
 
-    def segment(self, frames: FrameSource, prompts: Sequence[PointPrompt]) -> dict[int, Mask]:
-        """A 0/255 mask for every frame of `frames`, keyed by global frame index."""
+    def correct(
+        self, frame: np.ndarray, tracked: Mask, clicks: Sequence[PointPrompt]
+    ) -> np.ndarray | None:
+        """The tracked mask on a correction frame with its clicks applied as parts
+        (`expand.correct_mask`), or None when no click disagrees with the mask (the clicks are
+        then passed to the model as they are)."""
+        if self._image_model is None:
+            return None
+        h, w = tracked.shape
+        m = tracked > 0
+        disagree = [
+            c
+            for c in clicks
+            if bool(m[min(max(c.y, 0), h - 1), min(max(c.x, 0), w - 1)]) != c.label
+        ]
+        if not disagree:
+            return None
+        parts = []
+        for c in disagree:  # each click alone, as a positive click: what part is under it?
+            cands, _ = self.candidates(frame, [PointPrompt(c.frame, c.x, c.y, 1)])
+            parts.append(part_under_click(cands, min(max(c.x, 0), w - 1), min(max(c.y, 0), h - 1)))
+        fixed = correct_mask(tracked, disagree, parts)
+        self.last_corrections.append(
+            {
+                "frame": clicks[0].frame,
+                "clicks": [[c.x, c.y, c.label] for c in disagree],
+                "part_px": [0 if q is None else int(q.sum()) for q in parts],
+                "area_before": int(m.sum()),
+                "area_after": int(fixed.sum()),
+            }
+        )
+        log.info("sam2 corrective clicks applied as a mask: %s", self.last_corrections[-1])
+        return fixed if fixed.any() else None
+
+    def segment(
+        self,
+        frames: FrameSource,
+        prompts: Sequence[PointPrompt],
+        *,
+        boxes: dict[int, list[float]] | None = None,
+    ) -> dict[int, Mask]:
+        """A 0/255 mask for every frame of `frames`, keyed by global frame index.
+
+        `boxes` (optional, not part of the Segmenter protocol): {prompted frame: [x0, y0, x1,
+        y1]} in full-resolution pixels, given to the model with that frame's clicks. The segment
+        stage uses it for the shadow (`shadow_method="box"`). A box replaces the one-click
+        expansion on its frame."""
         torch = self._torch
         self.last_expansion = None
+        self.last_corrections = []
         span = frames.frame_range()
         runs = plan(span, prompts)
         start = span.start_frame
@@ -278,13 +351,17 @@ class Sam2Segmenter:
             tracked_to: int | None = None  # last frame the forward tracking has reached
             for run in runs:
                 p = run.prompt_frame
+                carried: Mask | None = None
                 if tracked_to is not None:
                     for t in range(tracked_to + 1, p + 1):  # carry tracking up to p
-                        step(t)
+                        carried = step(t)
                 pts = [[[float(c.x), float(c.y)] for c in run.prompts]]
                 labels = [[int(c.label) for c in run.prompts]]
+                box = (boxes or {}).get(p)
                 chosen = (
-                    None if tracked_to is not None else self.expand(video[p - start], run.prompts)
+                    None
+                    if tracked_to is not None or box is not None
+                    else self.expand(video[p - start], run.prompts)
                 )
                 inputs: dict[str, Any] = {
                     "obj_ids": 1,
@@ -295,6 +372,12 @@ class Sam2Segmenter:
                     inputs = {"obj_ids": [1], "input_masks": [chosen]}
                 elif chosen is not None and self.one_click == "box":
                     inputs["input_boxes"] = [[box_from_mask(chosen)]]
+                elif box is not None:
+                    inputs["input_boxes"] = [[[float(v) for v in box]]]
+                if carried is not None and box is None and self.correction == "mask":
+                    fixed = self.correct(video[p - start], carried, run.prompts)
+                    if fixed is not None:
+                        inputs = {"obj_ids": [1], "input_masks": [fixed]}
                 self._processor.add_inputs_to_inference_session(
                     inference_session=session, frame_idx=p - start, **inputs
                 )

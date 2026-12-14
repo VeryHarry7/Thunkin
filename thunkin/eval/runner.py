@@ -289,6 +289,13 @@ def _eval_segment(c: _Ctx) -> None:
     c.measure("segment", "mask_iou", lambda: M.mask_iou(*load()))
     c.measure("segment", "mask_boundary_f", lambda: M.mask_boundary_f(*load()))
 
+    def shadow() -> float:
+        pred = c.gather(lambda s: c.project.masks_dir(s, c.char, "shadow"), "L")
+        gt = c.gt_masks("shadow")
+        return M.shadow_iou(pred, {t: gt[t] for t in pred})
+
+    c.measure("segment", "shadow_iou", shadow)
+
     for occ in c.meta.get("occluder_ids", []):
 
         def spill(occ: str = occ) -> float:
