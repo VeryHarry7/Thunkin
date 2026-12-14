@@ -31,6 +31,7 @@ thunkin segment preview proj --shot s001 --out preview.mp4   # red: character, b
 | `colorkey.py` | weights-free CPU backend for synthetic fixtures and CI |
 | `sam2.py` | SAM 2.1 backend (PyTorch, CPU or GPU) |
 | `expand.py` | one-click expansion: picks the whole-character candidate (numpy only) |
+| `shadow.py` | photometric shadow from the character masks and a temporal-median background (numpy/OpenCV only) |
 | `evaluate.py` | `score_masks` and the EVALUATION.md segment targets, for WP-07 / WP-12 |
 
 ## Multiple prompted frames: the merge rule
@@ -59,6 +60,43 @@ has only negative clicks, it inherits from the first frame that has a positive c
 - Mask directories whose prompts were deleted are removed (with a warning in the log).
 - `logs/segment.json` holds one entry per `shot/char`: backend and version, device, all
   parameters, prompt frames, per-part timings, empty-frame count and warnings.
+
+## Shadows
+
+Shadow clicks become a shadow mask by `run_segment(..., shadow_method=...)`:
+
+| Method | What | Needs |
+|---|---|---|
+| `backend` | the backend segments the shadow from the clicks like any object | nothing extra |
+| `photometric` | pixels near the feet that are a near-uniform darkening of the background (`shadow.py`) | a static background behind the shadow |
+| `filter` | the backend's shadow, kept only where the pixels pass the darkening test | as `photometric`, plus a backend pass |
+| `box` | sam2 only: the clicks plus a box below and beside the feet on the click frame | sam2 |
+| `auto` (default) | `photometric` for sam2 (with `backend` on frames that have no static background); `backend` for colorkey (unchanged) | |
+
+The photometric method (details in `shadow.py`'s docstring):
+1. background = per-pixel temporal median of the shot, each frame contributing only pixels
+   away from its character (mask dilated by 0.6 of the character's height); a frame whose
+   pixels away from the character differ from it by more than 6 grey levels (camera motion,
+   lighting change) gets no photometric shadow and, under `auto`, the backend's shadow;
+2. per pixel, the channel ratios frame / background: a candidate has a mean ratio k in
+   [0.15, 0.92] with channels agreeing within 12 percent of k, lies outside the character and
+   in a region below and beside the feet (1.0 character height to each side, 0.25 above the
+   lowest row, 0.5 below it);
+3. hardened at **half the core darkness**: k <= 1 - (1 - k0) / 2, where k0 is the 10th
+   percentile of k over the candidates touching the feet or the click;
+4. 3x3 opening (drops 1-2 px outline remnants), closing, hole fill; only components touching
+   the character (within 0.08 of its height) or under a positive shadow click are kept; a
+   negative shadow click removes its component.
+
+Precision comes first: a mask that spills onto the floor is multiplied into the composite. A
+positive shadow click with no darkening under it gives an empty mask and a warning (no model
+fallback), so a click on bare floor (F01) invents nothing. All thresholds are ratios or
+fractions of the character's height, not fixture colours.
+
+**Painted shadows.** A flat shadow in its own colour (a blue-grey shape over a warm floor) is
+not a scaled copy of the floor and fails the channel-agreement test: the method returns no
+shadow and warns; use `shadow_method="backend"` for it. A painted shadow that is a uniform
+multiplicative tint is found like a physical one, with its hard edge.
 
 ## Backends
 
