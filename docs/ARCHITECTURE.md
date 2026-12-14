@@ -84,7 +84,7 @@ Rules:
 - RGBA layers under `layers/` are cropped to the bounding box for storage; `index.json` holds `{frame: [x0, y0, w, h]}`. Layers under `transformed/` are full-frame canvases so the compositor does no bookkeeping.
 - A stage that cannot produce a frame (e.g. character absent) writes an all-zero mask / fully transparent layer rather than skipping the file. Every frame of a shot always has every file. An empty cropped layer is stored as a 1×1 transparent PNG with the `index.json` entry `[0, 0, 1, 1]`.
 - All reads and writes of contract paths go through `thunkin.io.project.Project` (path helpers, `write_masks`/`read_masks`, `write_layers`/`read_layer`, `write_frames`/`read_frames`, `write_doc`/`read_doc`, `add_shot`, `frames(shot_id) -> FrameSource`). Stages do not build contract paths by hand. `Project` validates shapes, dtypes and mask values on write and uses atomic directory replacement, so a crashed stage leaves the previous output intact.
-- Stages may cache in `logs/` or a `cache/` subdirectory; nothing under `cache/` is a contract. Three optional cache outputs are read by the evaluation harness when present and should be written by the stages that own them: the plate stage writes its dilated hole as 0/255 masks in `characters/<char_id>/cache/holes/%06d.png` (otherwise the harness falls back to dilating the GT mask by 6 px and marks the row FALLBACK); the proportion-warp stage writes `edits/<edit_id>/cache/warp_eval.json` = `{"warped": {frame: {name: [x, y]}}, "targets": {...}}` to enable `warp_target_error`; the transform stage writes the smoothed anchors it used to `edits/<edit_id>/cache/anchors.json` = `{"mode": "feet", "anchors": {frame: [x, y] | null}}` (global frame keys; extra debug keys allowed) and `anchor_jitter` is measured on them, with an output-mask FALLBACK row when absent.
+- Stages may cache in `logs/` or a `cache/` subdirectory; nothing under `cache/` is a contract. Three optional cache outputs are read by the evaluation harness when present and should be written by the stages that own them: the plate stage writes its dilated hole as 0/255 masks in `characters/<char_id>/cache/holes/%06d.png` (otherwise the harness falls back to dilating the GT mask by 6 px and marks the row FALLBACK); the proportion-warp stage writes `edits/<edit_id>/cache/warp_eval.json` = `{"warped": {frame: {name: [x, y]}}, "targets": {...}}` to enable `warp_target_error`; the transform stage writes the smoothed anchors it used to `edits/<edit_id>/cache/anchors.json` = `{"mode": "feet" | "centroid" | "point" | "ground", "anchors": {frame: [x, y] | null}}` (global frame keys; extra debug keys allowed) and `anchor_jitter` is measured on them, with an output-mask FALLBACK row when absent.
 
 ## 3. JSON schemas
 
@@ -142,6 +142,8 @@ All JSON is UTF-8, keys in `snake_case`. Schemas live in `thunkin/schemas/*.json
 }
 ```
 Operations are applied in order. Phase 1 supports only `scale`; unknown operation types are a hard error, not ignored.
+
+`scale.anchor` is one of `"feet"` (default), `"centroid"`, `"point"`, `"ground"` (§6). `anchor_point` is `[x, y]` in source pixels for `point` (required); for `ground` it is optional, only `anchor_point[1]` (the ground row) is used and writers put 0 in `anchor_point[0]`; `null` means "measure the ground row". Added by WP-05b; the other modes are unchanged.
 
 ## 4. Python package layout
 
@@ -246,6 +248,15 @@ For `scale` with `anchor: feet`:
 3. The layer is scaled about the smoothed anchor: `T = translate(anchor) · scale(f) · translate(−anchor)`.
 4. The shadow layer uses the same `T`.
 5. If the mask touches the bottom frame edge in a frame (cut off by framing), the anchor's y is clamped to the frame bottom and a warning is logged per shot; the user is advised to use `anchor: point`.
+
+For `scale` with `anchor: centroid`, the anchor is the mean (x, y) of the mask pixels, smoothed and gap-filled as in step 2; the pivot is the anchor itself. For `anchor: point`, the anchor is `anchor_point` in every frame (a fixed point in the frame, feet convention: y is the row the feet stand on).
+
+For `scale` with `anchor: ground` (WP-05b):
+1. Ground row `G`: `anchor_point[1]` when given; otherwise the median of the raw feet rows (step 1 above) over the frames where the feet are visible (the mask does not touch the bottom frame edge) and on the ground (feet row within max(2 px, 2% of the median mask bbox height) of the 90th percentile of those rows). If no frame has visible feet and no row is given, the stage raises `UserInputError` asking for the row; it never guesses.
+2. Per frame, `x` = the raw feet x of step 1 (the mean x of the bottom 3% of the mask's bbox: the feet when visible, the lowest visible band of the body when cut off), smoothed and gap-filled exactly as in step 2 for `feet`; `y = G` in every frame. No bottom-edge clamp applies.
+3. Camera: if the plate stage's camera analysis (`characters/<char_id>/cache/camera.json`, a non-contract cache) classifies the shot as `pan` with a vertical offset range ≥ 1 px, `G` is a scene row: it is read (or measured) relative to the shot's first frame and in frame t is `G − (dy_t − dy_first)`. If the shot is `pan`/`other` without a camera analysis, or `other`, a warning is logged and `G` stays fixed in the frame.
+4. The pivot is the bottom edge of the anchor row, `(x, y + 0.5)`, as for `feet` and `point`; steps 3–4 above apply unchanged. During a jump the anchor stays on `G`, so the jump height scales with the factor.
+5. `cache/anchors.json` records `"mode": "ground"` and the per-frame `[x, G_t]`.
 
 Shrinking does not reveal new ground contact problems; enlarging past the frame edge is allowed (the layer is clipped).
 
