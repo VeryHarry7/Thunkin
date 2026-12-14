@@ -10,9 +10,9 @@ Revised 2026-12-13 for the prompted-regeneration goal (DECISIONS D20–D22). Sta
 WP-00 scaffold [merged]
   ├── WP-01 fixtures [merged] ── WP-12 eval harness [merged] ── WP-12b [merged], WP-12c [merged]
   ├── WP-02 shots [merged]
-  ├── WP-03 segmentation [merged] ── WP-03b one-click sam2 [merged]
+  ├── WP-03 segmentation [merged] ── WP-03b one-click sam2 [merged] ── WP-03c shadow + corrections [in progress]
   │     └── WP-04 clean plate [merged]
-  │           └── WP-05 scale [merged]
+  │           └── WP-05 scale [merged] ── WP-05b ground anchor [in progress]
   │                 └── WP-06 composite + render [merged]
   │                       └── WP-07 CLI + end-to-end [merged]          ══► M1 (needs the lead's real-clip rating)
   ├── WP-09 point tracking [merged] ─────────────┐ (skeleton = motion conditioning)
@@ -29,6 +29,7 @@ Dropped: WP-08 proportion warp (D20). Deferred: generative cleanup pass (was par
 | Wave | Packages | Precondition |
 |---|---|---|
 | done | WP-03b, WP-12c (merged 2026-12-13) | — |
+| now | WP-03c, WP-05b (M1 quality: sam2 shadows and corrective clicks; `ground` anchor, O9) | none |
 | on hold | WP-10 (lead's call, 2026-12-13: finish Phase 1 stages first; provider not yet chosen) | lead resumes it |
 | next | WP-10 real-provider adapter | lead picks a provider (DECISIONS O12) and adds its key via the environment's credential store |
 | then | WP-11 | M1 signed off (real clips, sam2) and M2 |
@@ -43,8 +44,10 @@ Dropped: WP-08 proportion warp (D20). Deferred: generative cleanup pass (was par
 | 02 | Shot detection | 1 | S | Low | No |
 | 03 | Character segmentation + tracking (click prompts, shadow, occluders) | 1 | L | **High** | Optional |
 | 03b | Real segmentation backend from one click; measured on fixtures (blocks M1) | 1 | M | **High** | Optional |
+| 03c | Shadow selection for `sam2`, shadow metric, corrective clicks after one-click start | 1 | M | Medium | Optional |
 | 04 | Clean plate (multi-frame reconstruction + inpainting fallback) | 1 | L | Medium | Optional |
 | 05 | Scale transform with anchor modes and temporal smoothing | 1 | M | Medium | No |
+| 05b | `ground` anchor for travelling, jumping and cut-off characters (closes O9) | 1 | S–M | Low | No |
 | 06 | Compositor, feathering, occluder re-layering, render + provenance | 1 | M | Low | No |
 | 07 | CLI, end-to-end `run`, project re-run semantics, Phase 1 real-clip evaluation | 1 | M | Low | No |
 | 08 | ~~Proportion warp~~ — dropped (D20) | — | — | — | — |
