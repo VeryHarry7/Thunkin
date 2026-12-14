@@ -49,6 +49,12 @@ The planning phase names candidate families (SAM-2-class video segmentation, CoT
 ### D16. `anchor_jitter` is measured on the anchors the transform stage recorded
 The transform stage writes the smoothed anchors it scaled about to `shots/<s>/characters/<c>/edits/<edit_id>/cache/anchors.json` (`{"mode", "anchors": {"<frame>": [x, y] | null}}`, global frame keys, plus the raw/smoothed per-frame detail already there; not a contract). When present, the harness measures `anchor_jitter` on the y of those anchors against the unchanged GT reference (`anchor.y − lift_px` where contact is visible) and notes "anchors: recorded by transform stage"; otherwise it keeps the output-mask computation and marks the row "FALLBACK (output mask)". The metric formula and the 0.5 px target are unchanged. Reason: the old reading measured mask-edge noise × scale factor, not anchor steadiness (WP-05: 1.22-1.61 px with steady anchors). Measured (F01, x1.4, seeded +-1 px mask noise, per frame erode / dilate / leave 1/3 each, default 7-frame median): 0.459 px on recorded anchors vs 1.579 px by the mask fallback. With the harsher model (every frame eroded or dilated), 0.787 px recorded (above 0.5) vs 2.143 px fallback: a 7-frame median cannot fully absorb +-1 px steps on every frame, so extreme segmentation noise still needs WP-03 mask stability or a longer `smoothing_frames`. Noiseless GT masks: F01 and F05 rows pass on recorded anchors.
 
+### D18. `plate_outside_hole_residual` closes the ghost-outline blind spot (was O7)
+`plate_psnr` and `plate_temporal_flicker` look only inside the hole, so a too-small `margin_px` that leaves anti-aliased outline pixels in the plate scored perfectly (WP-04). `plate_outside_hole_residual` (mean abs RGB difference, 0-255, between plate and `gt/background` in a 4 px band outside the recorded hole) is now reported under stage `plate`, target ≤ 1.0 on F01 and F06. Measured on the lossless fixture frames with GT masks: F01 at `margin_px` 0 gives 3.989 while `plate_psnr` stays 100.0 (the ghost is invisible to it); F01 at the default margin 6 gives 0.0. F06 at margin 0 gives 1.827 and at margin 6 gives 0.0. End to end the plate is built from the lossy `clip.mp4`, where the same row reads 2.26 on F01 (compression error against a lossless GT, like the 39 dB `plate_psnr`); the end-to-end F01 test therefore skips this row and the target applies to stage tests on lossless frames.
+
+### D19. `occluder_spill` closes the occluder-spill blind spot (was O11)
+`occluder_integrity` scores only pixels inside the GT occluder, so a predicted occluder that spreads onto the house wall passed it (WP-07, F03). `occluder_spill` (predicted-occluder pixels outside the GT occluder dilated 3 px, divided by frame area, mean over frames) is now reported under stage `segment` for each occluder present in both prediction and GT, target ≤ 0.001 on F03. GT as output scores 0.0; a synthetic 40x120 px rectangle beside the pillar in every frame scores 0.0208 and fails. `colorkey` with F03's default prompts measures 0.1077 (10.8 percent of the frame) and fails the target; that case is a strict xfail (`test_colorkey_f03_occluder_spill`), colorkey was not tuned, and the real answer is the `sam2` backend of D17. The F03 end-to-end test skips this row for the same reason.
+
 ### D20. Prompted regeneration replaces proportion sliders
 The end goal is prompt-driven changes to the character model ("age by 30 years", "more muscular"). WP-08 (proportion warp) is dropped. WP-09's point tracking stays: its per-frame skeleton is a motion-conditioning input for regeneration. Scale (WP-05) stays as a cheap, deterministic edit.
 
@@ -78,9 +84,6 @@ Treated as one shot in v1. Revisit if real clips show it matters.
 ### O6. Licensing of chosen models
 Each WP records the license of each backend. If a strong candidate has a non-commercial license, the worker records it as "evaluated, not shippable" and ships the best permissively licensed alternative.
 
-### O7. Plate evaluation cannot see a ghost outline outside the hole
-`plate_psnr` and `plate_temporal_flicker` are computed inside the hole, so a too-small `margin_px` that leaves anti-aliased outline pixels in the plate scores perfectly. WP-04 showed this at margin 0 on F01. Proposed fix: add a `plate_outside_hole_residual` metric (mean abs diff between plate and `gt/background` in a 4 px band outside the recorded hole; target ≤ 1.0 on F01/F06) to the harness. Owner: WP-07 or a small WP-12 follow-up. Until then, reviewers look at the plate contact sheets.
-
 ### O9. `point` anchor is a fixed, untracked point
 It scales a travelling character's whole path about one spot (F05 ×2.0: 18.95 px contact error) and is wrong in pans. Proposed: an anchor mode that fixes only the ground row and lets x follow the feet. Candidate for WP-07 or a WP-05 follow-up.
 
@@ -89,9 +92,6 @@ WP-09 measured pyramidal LK at 48.8 px `track_error` on F10 (target 2.0): flat-c
 
 ### O10. `articulated` assumes rigid, constant-length limbs
 Real animation uses squash-and-stretch, foreshortening and smears; the fixtures do not. The tracker's behaviour on real footage is unmeasured and may be poor. Before M2, run it on the lead's real clips; if it fails, evaluate a TAPIR-family learned tracker (Apache-2.0, weights license and size to be confirmed). WP-08 must tolerate low-confidence points and should ask users to seed shoulders and knees, not only hips and ankles (hips+ankles alone measured 57.3 px).
-
-### O11. Occluder spill is invisible to the metrics
-On F03 end to end with `colorkey`, the predicted occluder mask spreads onto the similarly coloured house wall, so a patch of the house (with its window grid) is re-layered over the enlarged character's head. Every metric passes because `occluder_integrity` only scores pixels inside the GT occluder. Proposed: an `occluder_spill` metric (predicted-occluder pixels outside the dilated GT occluder, as a fraction of frame area, target ≤ 0.001) next to `occluder_integrity`, plus the O7 plate-ghost metric, as one small WP-12 follow-up. Until then reviewers look at the F03 comparison frames.
 
 ### D17. M1 is signed off with the `sam2` backend, not `colorkey`
 `colorkey` is a fixture/CI backend tuned to flat synthetic figures; WP-07 confirmed visible failures with it even on the fixtures (O11). The real-clip M1 evaluation runs with `--backends segment=sam2` after WP-03b lands. A median ≥ 3 obtained with `colorkey` does not count.

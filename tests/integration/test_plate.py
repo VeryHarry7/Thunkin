@@ -104,3 +104,28 @@ def test_rebuild_with_other_backend_replaces_plate(fixture_set, tmp_path):
     assert sum(int((h > 0).sum()) for h in holes6.values()) > sum(
         int((h > 0).sum()) for h in holes4.values()
     )
+
+
+def _plate_residual(fixture_set, fid, tmp_path, margin_px):
+    proj = project_with_gt_masks(fixture_set, fid, tmp_path / f"{fid}_m{margin_px}")
+    build_plate(proj, "s001", "c1", margin_px=margin_px)
+    report = evaluate(proj.root, fixture_set.gt_dir(fid), stages=["plate"])
+    (row,) = [r for r in report.rows("plate") if r.metric == "plate_outside_hole_residual"]
+    psnr = report.value("plate_psnr", fid)
+    sys.stdout.write(f"{fid} margin {margin_px}: residual={row.value} psnr={psnr} {row.status}\n")
+    return row, psnr
+
+
+def test_ghost_outline_is_caught_by_the_outside_hole_residual(fixture_set, tmp_path):
+    """DECISIONS O7/D18: at margin 0 the outline stays in the plate; plate_psnr cannot see it."""
+    ghost, ghost_psnr = _plate_residual(fixture_set, "F01", tmp_path, 0)
+    assert "recorded by plate stage" in ghost.detail
+    assert ghost_psnr == 100.0  # perfect inside the hole: the ghost is invisible to plate_psnr
+    assert ghost.value > 1.0 and ghost.status == "fail"  # measured 3.989
+    default, _ = _plate_residual(fixture_set, "F01", tmp_path, 6)
+    assert default.value <= 1.0 and default.status == "pass"  # measured 0.0
+
+
+def test_plate_outside_hole_residual_target_on_thin_limbs(fixture_set, tmp_path):
+    row, _ = _plate_residual(fixture_set, "F06", tmp_path, 6)
+    assert row.target_id == "plate.outside_residual" and row.status == "pass"  # measured 0.0

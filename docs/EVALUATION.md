@@ -44,9 +44,11 @@ Implemented in `thunkin.eval.metrics`. All take numpy arrays; all are documented
 | `mask_boundary_f` | boundary F-measure at 2 px tolerance, mean over frames | segmentation (thin limbs) |
 | `plate_psnr` | PSNR between produced plate and `gt/background`, computed *only inside the dilated hole* | clean plate |
 | `plate_temporal_flicker` | mean over frames of mean abs diff between consecutive plate frames inside the hole, minus the same for `gt/background` | clean plate |
+| `plate_outside_hole_residual` | mean abs RGB difference (0–255) between plate and `gt/background` in a 4 px band just outside the recorded hole, mean over frames with a non-empty hole; catches outline pixels left in the plate by a too-small margin (DECISIONS D18) | clean plate |
 | `scale_accuracy` | \|measured bbox height ratio − requested factor\| / requested factor, mean over frames with non-empty masks | scale |
 | `anchor_jitter` | std over frames of (anchor_t − anchor_{t−1}) − (gt_anchor_t − gt_anchor_{t−1}), on the anchor row y; the GT reference is the visible feet row (`anchor.y − lift_px`), so a feet-anchored transform is not penalised in airborne frames. Measured on the anchors the transform stage recorded (`edits/<edit_id>/cache/anchors.json`) when present, else on the output mask's lowest row, and the row is then marked FALLBACK (D16) | scale, smoothing |
 | `ground_contact_error` | mean \|transformed bottom-y − gt_anchor_y\| in px, frames where the figure is grounded | scale |
+| `occluder_spill` | per frame, predicted-occluder pixels outside the GT occluder dilated 3 px, divided by frame area; mean over frames. Reported for each occluder present in both prediction and GT (DECISIONS D19) | segmentation (occluders) |
 | `untouched_identity` | fraction of pixels outside the composite region (per frame: that frame's dilated hole ∪ its transformed layers' alpha > 0) that are bit-identical to the source; must be 1.0. A proportions edit is reported under both the composite and warp rows | composite, cleanup |
 | `occluder_integrity` | IoU of occluder pixels in output vs source frame, must be ≥ 0.999 | composite |
 | `track_error` | mean Euclidean px error of tracked vs GT control points, frames where GT visible | tracking |
@@ -65,9 +67,11 @@ Numbers are Phase 1/2 exit targets on the fixture set using CPU backends unless 
 | segment | `mask_iou` | F01–F05, F09 | ≥ 0.92 |
 | segment | `mask_iou` | F06 | ≥ 0.85 |
 | segment | `mask_boundary_f` | F06 | ≥ 0.80 |
+| segment | `occluder_spill` | F03 | ≤ 0.001 |
 | plate | `plate_psnr` | F01, F04 (static) | ≥ 32 dB |
 | plate | `plate_psnr` | F02 (pan) | ≥ 28 dB |
 | plate | `plate_temporal_flicker` | F01, F02 | ≤ 1.0 |
+| plate | `plate_outside_hole_residual` | F01, F06 | ≤ 1.0 |
 | scale | `scale_accuracy` | F01, factors 0.5 / 1.4 / 2.0 | ≤ 0.03 |
 | scale | `anchor_jitter` | F01, F05 | ≤ 0.5 px |
 | scale | `ground_contact_error` | F01, F04 | ≤ 1.5 px |

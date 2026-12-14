@@ -63,6 +63,16 @@ Row statuses: `pass`, `fail`, `error` (outputs exist but could not be evaluated)
   frames: a frame may differ from the source only where its own hole or layers are.
 - `occluder_integrity` equals the fraction of GT occluder pixels bit-identical to the source,
   which is the IoU of the occluder in output and source.
+- `plate_outside_hole_residual` is measured in the ring `dilate(hole, 4) AND NOT hole` of the
+  recorded hole (plate-stage row, same FALLBACK note as the other plate rows). A ghost outline
+  left by `margin_px` 0 gives 3.989 on F01 against 0.0 at margin 6. From the lossy `clip.mp4`
+  (end to end) it reads about 2.3 on F01 from compression alone, so only lossless stage tests
+  assert the 1.0 target.
+- `occluder_spill` is reported in the segment stage for each occluder id in the GT `meta.json`
+  whose predicted masks exist (`masks/occluders/<id>`); a missing prediction is "not run". It is
+  independent of `occluder_integrity`: the GT-dilated allowance is 3 px, and frames with an empty
+  GT occluder count every predicted pixel as spill. `colorkey` on F03 measures 0.1077 (target
+  0.001), a strict xfail pointing to DECISIONS D17/D19.
 - `plate_psnr` is the mean of per-frame PSNRs, capped at 100 dB for identical pixels.
 
 ## Known limitations

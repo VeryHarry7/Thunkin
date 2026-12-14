@@ -13,6 +13,7 @@ import pytest
 
 from thunkin.eval import assert_targets, evaluate
 from thunkin.eval.metrics import mask_iou
+from thunkin.eval.runner import Report
 from thunkin.fixtures.export import deepest_point, read_gt_masks
 from thunkin.io.project import Project
 from thunkin.segment.prompts import add_click, load_prompts
@@ -34,7 +35,23 @@ def _segment_copy(fixture_set, fid, tmp_path):
 @pytest.mark.parametrize("fid", MAIN)
 def test_colorkey_meets_segment_targets(fixture_set, tmp_path, fid):
     report = _segment_copy(fixture_set, fid, tmp_path)
+    if fid == "F03":  # colorkey's occluder spill is asserted separately below (D17, D19)
+        report = Report([r for r in report.results if r.metric != "occluder_spill"])
     assert_targets(report, "segment", [fid])
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="colorkey occluder mask spills onto the similarly coloured house wall (O11/D19); "
+    "colorkey is a fixture/CI backend and M1 is signed off with sam2 (D17); not tuned",
+)
+def test_colorkey_f03_occluder_spill(fixture_set, tmp_path):
+    report = _segment_copy(fixture_set, "F03", tmp_path)
+    spill = [r for r in report.rows("segment", ["F03"]) if r.metric == "occluder_spill"]
+    assert len(spill) == 1 and spill[0].value is not None
+    # Measured with the fixture's default prompts: 0.1077 (10.8 percent of the frame) vs 0.001.
+    assert_targets(Report(spill), "segment")
 
 
 @pytest.mark.xfail(

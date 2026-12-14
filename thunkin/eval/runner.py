@@ -289,6 +289,15 @@ def _eval_segment(c: _Ctx) -> None:
     c.measure("segment", "mask_iou", lambda: M.mask_iou(*load()))
     c.measure("segment", "mask_boundary_f", lambda: M.mask_boundary_f(*load()))
 
+    for occ in c.meta.get("occluder_ids", []):
+
+        def spill(occ: str = occ) -> float:
+            pred = c.gather(lambda s: c.project.masks_dir(s, c.char, "occluders", occ), "L")
+            gt = c.gt_masks("occluders", occ)
+            return M.occluder_spill(pred, {t: gt[t] for t in pred})
+
+        c.measure("segment", "occluder_spill", spill, occluder=occ)
+
 
 def _eval_plate(c: _Ctx) -> None:
     box: dict[str, Any] = {}
@@ -311,6 +320,11 @@ def _eval_plate(c: _Ctx) -> None:
 
     c.measure("plate", "plate_psnr", psnr)
     c.measure("plate", "plate_temporal_flicker", flicker)
+
+    def outside() -> tuple[float, str]:
+        return M.plate_outside_hole_residual(*load()), c.hole_note
+
+    c.measure("plate", "plate_outside_hole_residual", outside)
 
 
 def _factor(doc: dict) -> float | None:
