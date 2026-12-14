@@ -8,6 +8,9 @@ Writes:
 - `edits/<edit_id>/cache/anchors.json` (`mode`, `anchors` = smoothed anchors used by global
   frame; also raw per frame; not a contract; `anchor_jitter` is measured on it),
 - `logs/transform.json` via `StageLog`.
+For the ``ground`` anchor it also reads, when present, the plate stage's camera analysis
+(`characters/<char>/cache/camera.json`, via `thunkin.plate.run.read_camera`) so the ground row
+follows a vertical camera motion.
 """
 
 from __future__ import annotations
@@ -113,13 +116,69 @@ def _touches_edge(alpha: np.ndarray) -> bool:
     return bool(alpha[0].any() or alpha[-1].any() or alpha[:, 0].any() or alpha[:, -1].any())
 
 
+# vertical camera motion below this (px, over the shot) is treated as none
+TILT_MIN_PX = 1.0
+
+
+def _camera_dy(
+    project: Project, shot: str, char: str, camera: str
+) -> tuple[dict[int, float] | None, list[str], dict[str, Any]]:
+    """For the ``ground`` anchor: the plate stage's per-frame vertical camera offsets, if it
+    measured a vertical motion, plus warnings and log details."""
+    from thunkin.plate.run import read_camera  # the plate stage owns this (non-contract) cache
+
+    try:
+        cam = read_camera(project, shot, char)
+    except ContractError:
+        cam = None
+    if cam is None:
+        if camera in ("static", "unknown"):
+            return None, [], {"camera_analysis": "none"}
+        return (
+            None,
+            [
+                f"shot {shot}: anchor 'ground' keeps a fixed row in the frame, but the camera "
+                f"is '{camera}' and no camera analysis from the plate stage was found; if the "
+                "camera tilts, the ground row is wrong (run the plate stage first)"
+            ],
+            {"camera_analysis": "none"},
+        )
+    dys = {t: float(v[1]) for t, v in cam.offsets.items()}
+    span = max(dys.values(), default=0.0) - min(dys.values(), default=0.0)
+    info = {"camera_analysis": cam.camera, "camera_dy_range_px": round(span, 4)}
+    if cam.camera == "other":
+        return (
+            None,
+            [
+                f"shot {shot}: anchor 'ground': the camera moves in a way that is not a plain "
+                "pan (plate stage: 'other'); the ground row is kept fixed in the frame and may "
+                "be wrong"
+            ],
+            info,
+        )
+    if span < TILT_MIN_PX:
+        return None, [], info
+    return dys, [], info
+
+
 def run_transform(project: Project, shot: str, char: str, edit_id: str) -> TransformResult:
     """Apply the edit's scale operation to every frame of `shot` and write the outputs."""
     doc = read_edit(project, shot, char, edit_id)
     where = str(project.edit_json_path(shot, char, edit_id))
     op = check_operations(doc, where)
     backend_name = doc["backends"].get("transform") or DEFAULT_BACKEND
-    backend = registry.get("transform", backend_name)
+    ground_warnings: list[str] = []
+    ground_info: dict[str, Any] = {}
+    kwargs: dict[str, Any] = {}
+    if op.get("anchor") == "ground":
+        try:
+            cam_name = project.shot_info(shot).get("camera", "unknown")
+        except ContractError:
+            cam_name = "unknown"
+        dy, ground_warnings, ground_info = _camera_dy(project, shot, char, cam_name)
+        if dy is not None:
+            kwargs["camera_dy"] = dy
+    backend = registry.get("transform", backend_name, **kwargs)
     slog = StageLog("transform", backend_name, {"shot": shot, "char": char, "edit": edit_id, **op})
 
     with slog.timer("layers_s"):
@@ -150,7 +209,7 @@ def run_transform(project: Project, shot: str, char: str, edit_id: str) -> Trans
             src_alpha = layers.character[i][..., 3]
             if _touches_edge(c[..., 3]) and not _touches_edge(src_alpha):
                 clipped.append(i)
-    warnings = list(track.warnings)
+    warnings = list(track.warnings) + ground_warnings
     if op["anchor"] == "point" and camera not in ("static", "unknown"):
         warnings.append(
             f"shot {shot}: anchor 'point' is a fixed point in the frame, but the camera is "
@@ -179,6 +238,12 @@ def run_transform(project: Project, shot: str, char: str, edit_id: str) -> Trans
         "clipped_frames": len(clipped),
         "empty_frames": sum(1 for m in layers.masks.values() if not m.any()),
     }
+    if op["anchor"] == "ground":
+        stats.update(
+            {k: track.extra[k] for k in ("ground_row", "ground_row_source") if k in track.extra}
+        )
+        stats["ground_row_follows_camera"] = bool(track.extra.get("ground_row_follows_camera"))
+        stats.update(ground_info)
     slog.extra.update(stats)
     slog.write(project.logs_dir)
     log.info("transform %s/%s/%s: %s", shot, char, edit_id, stats)

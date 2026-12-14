@@ -115,7 +115,10 @@ class ScaleTransform:
 
     name = "affine"
 
-    def __init__(self) -> None:
+    def __init__(self, *, camera_dy: dict[int, float] | None = None) -> None:
+        # camera_dy: per-frame vertical camera offset (plate stage's camera analysis); used only
+        # by the ``ground`` anchor, so the ground row follows a tilting camera
+        self.camera_dy = camera_dy
         self._ctx: TransformContext | None = None
         self._track: AnchorTrack | None = None
 
@@ -138,6 +141,7 @@ class ScaleTransform:
                 width=context.width,
                 height=context.height,
                 shot_id=context.shot.shot_id,
+                camera_dy=self.camera_dy,
             )
             self._ctx = context
             for w in self._track.warnings:

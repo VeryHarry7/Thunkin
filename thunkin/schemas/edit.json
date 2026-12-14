@@ -47,7 +47,7 @@
       "properties": {
         "type": {"const": "scale"},
         "factor": {"type": "number", "minimum": 0.25, "maximum": 3.0},
-        "anchor": {"enum": ["feet", "centroid", "point"]},
+        "anchor": {"enum": ["feet", "centroid", "point", "ground"]},
         "anchor_point": {
           "oneOf": [
             {"type": "null"},

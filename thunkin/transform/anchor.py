@@ -15,6 +15,17 @@ Modes
   (a fixed point in the scene; no tracking in Phase 1, so it suits a locked-off camera). It uses
   the feet convention: y is the row the feet stand on (the lowest character row when standing
   there), so a GT or feet anchor can be passed unchanged.
+- ``ground``: y is a fixed ground row, x follows the character. The row is ``anchor_point[1]``
+  when given (``anchor_point[0]`` is ignored), otherwise the median feet row over the frames where
+  the feet are visible (the mask does not touch the bottom frame edge) and on the ground (feet
+  row within `ground_tolerance` of the 90th percentile of those rows). If the feet are cut off in
+  every frame and no row is given, `compute_anchors` raises `UserInputError`: it does not guess.
+  x per frame is the ``feet`` x (mean x of the bottom 3% of the mask's bbox: the feet when they
+  are visible, the lowest visible band of the body when they are cut off), smoothed and
+  gap-filled exactly like ``feet``. If the plate stage measured a vertical camera motion
+  (``camera_dy``), the row is a fixed row *in the scene*: it is given in (or measured relative
+  to) the shot's first frame and moves with the camera in the other frames. During a jump the
+  anchor stays on the ground row, so the jump height scales with the factor.
 
 Coordinates are pixel coordinates with pixel centres on integers (row y covers y-0.5..y+0.5).
 `AnchorTrack.pivot` converts an anchor into the point the affine scale is centred on: for
@@ -32,9 +43,12 @@ import numpy as np
 from thunkin.errors import UserInputError
 from thunkin.types import Mask
 
-MODES = ("feet", "centroid", "point")
+MODES = ("feet", "centroid", "point", "ground")
 MAX_GAP = 12  # frames; longer gaps hold the last value
 FEET_BAND = 0.03  # fraction of the bbox height used for the feet x
+GROUND_PERCENTILE = 90.0  # feet rows near this percentile count as "on the ground"
+GROUND_TOL_FRAC = 0.02  # tolerance: this fraction of the median mask bbox height ...
+GROUND_TOL_MIN = 2.0  # ... and at least this many px
 
 Point = tuple[float, float]
 
@@ -50,19 +64,21 @@ class AnchorTrack:
     interpolated_frames: list[int] = field(default_factory=list)
     held_frames: list[int] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    # ``ground`` only (kept out of the JSON for the other modes, so their files are unchanged)
+    extra: dict = field(default_factory=dict)
 
     def pivot(self, frame: int) -> Point | None:
         """The centre of the scale for `frame` (see module docstring)."""
         a = self.anchors.get(frame)
         if a is None:
             return None
-        return (a[0], a[1] + 0.5) if self.mode in ("feet", "point") else a
+        return (a[0], a[1] + 0.5) if self.mode in ("feet", "point", "ground") else a
 
     def to_json(self) -> dict:
         def pt(p: Point | None) -> list[float] | None:
             return None if p is None else [round(p[0], 4), round(p[1], 4)]
 
-        return {
+        doc = {
             "mode": self.mode,
             # the smoothed anchors the scale was centred on, by global frame index
             "anchors": {str(t): pt(self.anchors[t]) for t in sorted(self.anchors)},
@@ -75,6 +91,8 @@ class AnchorTrack:
             "held_frames": self.held_frames,
             "warnings": self.warnings,
         }
+        doc.update(self.extra)
+        return doc
 
 
 def feet_anchor(mask: Mask) -> Point | None:
@@ -166,6 +184,108 @@ def fill_gaps(
     return out, interp, held
 
 
+def ground_tolerance(masks: dict[int, Mask]) -> float:
+    """px tolerance for "on the ground": 2% of the median mask bbox height, at least 2 px."""
+    heights = []
+    for m in masks.values():
+        rows = np.flatnonzero(m.any(axis=1))
+        if len(rows):
+            heights.append(int(rows[-1]) - int(rows[0]) + 1)
+    med = float(np.median(heights)) if heights else 0.0
+    return max(GROUND_TOL_MIN, GROUND_TOL_FRAC * med)
+
+
+def ground_row(feet_rows: list[float], tol: float) -> tuple[float, int]:
+    """Median of the feet rows within `tol` px of their 90th percentile (the frames where the
+    character stands on the ground, not mid-jump); returns (row, number of frames used)."""
+    ys = np.asarray(feet_rows, dtype=np.float64)
+    if len(ys) == 0:
+        raise UserInputError("ground_row: no visible feet rows")
+    q = float(np.percentile(ys, GROUND_PERCENTILE))
+    on = ys[np.abs(ys - q) <= tol]
+    return float(np.median(on)), int(len(on))
+
+
+def _ground_anchors(
+    masks: dict[int, Mask],
+    frames: list[int],
+    *,
+    smoothing_frames: int,
+    anchor_point: list[float] | tuple[float, float] | None,
+    h: int,
+    label: str,
+    camera_dy: dict[int, float] | None,
+) -> AnchorTrack:
+    """``ground`` mode (see the module docstring)."""
+    dy = {t: float((camera_dy or {}).get(t, 0.0)) for t in frames}
+    ref = dy[frames[0]]  # the given row is read in the shot's first frame
+    raw = {t: feet_anchor(masks[t]) for t in frames}
+    bottom = h - 1
+    cut = [t for t in frames if raw[t] is not None and bool(masks[t][bottom].any())]
+    cut_set = set(cut)
+    visible = [t for t in frames if raw[t] is not None and t not in cut_set]
+    tol = ground_tolerance(masks)
+    given = anchor_point is not None
+    if given:
+        if len(anchor_point) != 2 or not math.isfinite(float(anchor_point[1])):
+            raise UserInputError(
+                f"anchor 'ground': anchor_point must be [x, ground row]; got {anchor_point}"
+            )
+        row_scene = float(anchor_point[1]) + ref
+    elif all(v is None for v in raw.values()):
+        row_scene = None
+    elif not visible:
+        raise UserInputError(
+            f"{label}anchor 'ground': the character's feet are cut off by the bottom frame edge "
+            f"in every frame ({len(cut)} of {len(frames)}), so the ground row cannot be "
+            "measured. Give the row the feet stand on (it may be below the frame), e.g. "
+            "--ground-y 402 with `thunkin transform run` or --anchor ground:402 with "
+            "`thunkin run`."
+        )
+    else:
+        row_scene, used = ground_row([raw[t][1] + dy[t] for t in visible], tol)  # type: ignore[index]
+
+    smoothed = moving_median(raw, smoothing_frames)
+    filled, interp, held = fill_gaps(smoothed)
+    anchors: dict[int, Point | None] = {}
+    for t in frames:
+        a = filled[t]
+        anchors[t] = None if a is None or row_scene is None else (a[0], row_scene - dy[t])
+    track = AnchorTrack("ground", anchors, raw, interpolated_frames=interp, held_frames=held)
+    if row_scene is None or all(v is None for v in raw.values()):
+        track.warnings.append(f"{label}the character mask is empty in every frame")
+        return track
+    follows = any(abs(dy[t] - ref) >= 0.5 for t in frames)
+    track.extra = {
+        "ground_row": round(row_scene - ref, 4),
+        "ground_row_source": "anchor_point" if given else "feet",
+        "ground_row_follows_camera": follows,
+        "cut_off_frames": cut,
+    }
+    if not given:
+        track.extra["ground_row_frames"] = used
+        if cut:
+            track.warnings.append(
+                f"{label}the feet are cut off by the bottom frame edge in {len(cut)} of "
+                f"{len(frames)} frames; the ground row ({row_scene - ref:g}) was measured in the "
+                f"{len(visible)} frames where they are visible"
+            )
+    elif visible:
+        seen, _ = ground_row([raw[t][1] + dy[t] for t in visible], tol)  # type: ignore[index]
+        if abs(seen - row_scene) > tol:
+            track.warnings.append(
+                f"{label}anchor 'ground': the given ground row is {row_scene - ref:g}, but the "
+                f"visible feet stand on row {seen - ref:g}; the character will float or sink by "
+                "the difference times (factor - 1)"
+            )
+    if held:
+        track.warnings.append(
+            f"{label}no mask for {len(held)} frames in gaps longer than {MAX_GAP} frames "
+            "(or at the shot edges); the anchor x was held there"
+        )
+    return track
+
+
 def compute_anchors(
     masks: dict[int, Mask],
     *,
@@ -175,8 +295,13 @@ def compute_anchors(
     width: int | None = None,
     height: int | None = None,
     shot_id: str = "",
+    camera_dy: dict[int, float] | None = None,
 ) -> AnchorTrack:
-    """Anchors for every frame in `masks` according to ARCHITECTURE section 6."""
+    """Anchors for every frame in `masks` according to ARCHITECTURE section 6.
+
+    `camera_dy` (``ground`` only): per-frame vertical camera offset from the plate stage's camera
+    analysis (`frame_t(x, y) == scene(x + dx, y + dy)`); None for a camera that does not move.
+    """
     if mode not in MODES:
         raise UserInputError(f"unknown anchor mode '{mode}'; use one of {', '.join(MODES)}")
     frames = sorted(masks)
@@ -200,6 +325,17 @@ def compute_anchors(
                 f"{w}x{h} frame; scaling about it also moves the character sideways or down"
             )
         return track
+
+    if mode == "ground":
+        return _ground_anchors(
+            masks,
+            frames,
+            smoothing_frames=smoothing_frames,
+            anchor_point=anchor_point,
+            h=h,
+            label=label,
+            camera_dy=camera_dy,
+        )
 
     fn = feet_anchor if mode == "feet" else centroid_anchor
     raw = {t: fn(masks[t]) for t in frames}
