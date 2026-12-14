@@ -86,7 +86,7 @@ def test_gt_as_output_scores_zero_spill_and_residual(selfcheck):
 def test_synthetic_spill_fails_the_target(selfcheck, tmp_path):
     """GT occluder plus a 40x120 rectangle beside the pillar (the house wall) in every frame."""
     project, gt, _ = selfcheck["F03"]
-    mut = copy_project(project.root, tmp_path / "F03")
+    mut = copy_project(project, tmp_path / "F03")
     proj = Project.open(mut)
     occ = proj.read_masks("s001", "c1", kind="occluders", occ_id="o1")
     spilled = {}
