@@ -10,11 +10,11 @@ Revised 2026-12-13 for the prompted-regeneration goal (DECISIONS D20–D22). Sta
 WP-00 scaffold [merged]
   ├── WP-01 fixtures [merged] ── WP-12 eval harness [merged] ── WP-12b [merged], WP-12c [merged]
   ├── WP-02 shots [merged]
-  ├── WP-03 segmentation [merged] ── WP-03b one-click sam2 [in progress]
+  ├── WP-03 segmentation [merged] ── WP-03b one-click sam2 [merged]
   │     └── WP-04 clean plate [merged]
   │           └── WP-05 scale [merged]
   │                 └── WP-06 composite + render [merged]
-  │                       └── WP-07 CLI + end-to-end [merged]          ══► M1 (needs WP-03b + lead's real-clip rating)
+  │                       └── WP-07 CLI + end-to-end [merged]          ══► M1 (needs the lead's real-clip rating)
   ├── WP-09 point tracking [merged] ─────────────┐ (skeleton = motion conditioning)
   ├── WP-10 remote GPU execution layer ──────────┤ (may start now; infrastructure only)  ══► M2
   │                                              └── WP-11 prompted regeneration          ══► M3 (needs M1 + M2)
