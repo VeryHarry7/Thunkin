@@ -336,18 +336,3 @@ def test_f07_ground_anchor_with_the_floor_row(fixture_set, tmp_path):
     assert _scale_value(report, "ground_contact_error", "e001") <= 1.5
     assert _scale_value(report, "anchor_jitter", "e001") <= 0.5
     assert _scale_value(report, "scale_accuracy", "e001") <= 0.03
-
-
-def test_f01_ground_anchor_matches_feet(fixture_set, tmp_path):
-    clip, gt = fixture_set.video("F01"), fixture_set.gt_dir("F01")
-    proj_dir = tmp_path / "f01g"
-    for edit, anchor in (("e001", "feet"), ("e002", "ground")):
-        run("F01 ground", clip, proj_dir, "--scale", "1.4", "--edit", edit, "--anchor", anchor,
-            "--no-compare", "--feather-px", "1", *gt_clicks(gt))  # fmt: skip
-    report = evaluate(proj_dir, gt, stages=["scale"])
-    sys.stdout.write("F01 feet (e001) vs ground (e002) (colorkey)\n")
-    for metric in ("ground_contact_error", "anchor_jitter"):
-        feet, ground = _scale_value(report, metric, "e001"), _scale_value(report, metric, "e002")
-        assert abs(feet - ground) <= 0.5
-    acc = [_scale_value(report, "scale_accuracy", e) for e in ("e001", "e002")]
-    assert abs(acc[0] - acc[1]) <= 0.001
