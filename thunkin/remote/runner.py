@@ -181,9 +181,7 @@ def run_remote(
                 break
             # failed
             if st.transient and attempts <= retries:
-                warnings.append(
-                    f"attempt {attempts} failed transiently ({st.message}); retrying"
-                )
+                warnings.append(f"attempt {attempts} failed transiently ({st.message}); retrying")
                 log.warning("remote job %s: %s", h[:12], warnings[-1])
                 sleep(min(poll_s * 2**attempts, backoff_max_s))
                 continue
@@ -290,9 +288,7 @@ def run_remote(
         h[:12], job.task, provider.name, timings["wall_s"], timings["queue_s"],
         timings["run_s"], final.cost_usd,
     )  # fmt: skip
-    return RemoteResult(
-        h, entry, False, provider.name, timings, final.cost_usd, est.usd, attempts
-    )
+    return RemoteResult(h, entry, False, provider.name, timings, final.cost_usd, est.usd, attempts)
 
 
 def _round(v: Any) -> float | None:

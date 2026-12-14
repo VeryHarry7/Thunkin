@@ -121,7 +121,9 @@ class RemoteJob:
             elif isinstance(v, dict) and set(v) == {"json"}:
                 inputs[name] = v["json"]
             else:
-                raise UserInputError(f"{path}: input {name!r} must be {{'path': ...}} or {{'json': ...}}")
+                raise UserInputError(
+                    f"{path}: input {name!r} must be {{'path': ...}} or {{'json': ...}}"
+                )
         return cls(
             task=doc["task"],
             model_ref=str(doc.get("model_ref", "none")),

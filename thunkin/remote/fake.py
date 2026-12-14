@@ -113,9 +113,14 @@ class FakeProvider:
         job_dir = Path(handle.data["dir"])
         proc = self._procs.get(str(job_dir))
         st = self._read_status(job_dir)
-        if proc is not None and proc.poll() is not None and st.get("state") not in (
-            "done",
-            "failed",
+        if (
+            proc is not None
+            and proc.poll() is not None
+            and st.get("state")
+            not in (
+                "done",
+                "failed",
+            )
         ):
             st = self._read_status(job_dir)  # it may have written its last status just now
             if st.get("state") not in ("done", "failed"):

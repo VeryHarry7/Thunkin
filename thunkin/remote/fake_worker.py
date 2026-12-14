@@ -56,9 +56,7 @@ def main(argv: list[str]) -> int:
     del key_hex
     request_id = job_dir.name.split(".")[0]
     try:
-        sealed_out, info = handle_sealed(
-            (job_dir / "payload.sealed").read_bytes(), key, request_id
-        )
+        sealed_out, info = handle_sealed((job_dir / "payload.sealed").read_bytes(), key, request_id)
     except SealError:
         _status(job_dir, state="failed", transient=False, message="payload rejected (auth)")
         return 2

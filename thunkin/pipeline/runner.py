@@ -162,6 +162,8 @@ class RunOptions:
     min_shot_frames: int = 12
     shot_override: str | None = None
     fps: float | None = None
+    remote_provider: str | None = None  # remote transform backends only (thunkin.remote)
+    max_usd: float | None = None  # per remote job; default from the remote config ($2)
 
 
 @dataclass
@@ -504,7 +506,10 @@ def run_pipeline(o: RunOptions, say: Callable[[str], None]) -> RunResult:
                 {"segment": seg_backend, "plate": plate_backend, "transform": transform_backend}
             )
             proj.write_doc("edit", proj.edit_json_path(sid, c, o.edit), doc)
-            return run_transform(proj, sid, c, o.edit)
+            kwargs = None
+            if getattr(registry.backends("transform")[transform_backend], "remote", False):
+                kwargs = {"provider": o.remote_provider, "max_usd": o.max_usd}
+            return run_transform(proj, sid, c, o.edit, backend_kwargs=kwargs)
 
         stage(
             "transform", f"{sid}/{c}/{o.edit}", tr_tok,

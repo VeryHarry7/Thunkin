@@ -148,4 +148,3 @@ def run_task(job: UnpackedJob) -> tuple[dict[str, bytes], dict[str, Any]]:
             f"handler {spec.version}; redeploy the handler"
         )
     return spec.fn(job)
-

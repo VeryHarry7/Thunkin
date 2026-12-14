@@ -131,9 +131,7 @@ def pack_layers(
     }
     if shadow is not None and any(a[..., 3].any() for a in shadow.values()):
         crops["shadow"] = {f: crop_layer(shadow[f]) for f in character}
-    return pack_crops(
-        crops, width=width, height=height, masks=masks, control_points=control_points
-    )
+    return pack_crops(crops, width=width, height=height, masks=masks, control_points=control_points)
 
 
 Crops = dict[str, dict[int, tuple[np.ndarray, list[int]]]]
