@@ -16,7 +16,7 @@ WP-00 scaffold [merged]
   │                 └── WP-06 composite + render [merged]
   │                       └── WP-07 CLI + end-to-end [merged]          ══► M1 (needs the lead's real-clip rating)
   ├── WP-09 point tracking [merged] ─────────────┐ (skeleton = motion conditioning)
-  ├── WP-10 remote GPU execution layer ──────────┤ (may start now; infrastructure only)  ══► M2
+  ├── WP-10 remote GPU execution layer [in progress] ┤  ══► M2
   │                                              └── WP-11 prompted regeneration          ══► M3 (needs M1 + M2)
   ├── WP-13 web UI (stretch, after M3)
   └── WP-15 full safety layer (deferred; required before sharing or deployment)
@@ -30,7 +30,7 @@ Dropped: WP-08 proportion warp (D20). Deferred: generative cleanup pass (was par
 |---|---|---|
 | done | WP-03b, WP-12c (merged 2026-12-13) | — |
 | done | WP-03c, WP-05b (merged 2026-12-14) | — |
-| on hold | WP-10 (lead's call, 2026-12-13: finish Phase 1 stages first; provider not yet chosen) | lead resumes it |
+| now | WP-10 (resumed 2026-12-14; Modal per D24) | none |
 | next | WP-10 real-provider adapter | lead adds the Modal token (D24) via the environment's credential store |
 | then | WP-11 | M1 signed off (real clips, sam2) and M2 |
 | later | WP-13, WP-15 | M3 |
