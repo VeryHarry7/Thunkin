@@ -78,6 +78,9 @@ Lead's choice, 2026-12-14: Modal (serverless, our own container and open-licence
 - Modal is a US company, so pinning to the EU limits where data sits but not which law can reach the company; client-side encryption is what protects stored data. Plaintext exists only in container memory during a job.
 - API token goes in the environment's credential store, never in the repo.
 
+### D25. `shadow_iou` guards the shadow; sam2 runs use the photometric shadow
+`shadow_iou` (shadow-mask IoU over frames where the prediction or GT is non-empty, so an invented shadow scores 0) is reported under stage `segment`, target ≥ 0.60 on F04 (provisional; colorkey's 0.5963 was the reference and is now a strict xfail, colorkey not tuned). GT as output scores 1.0; GT plus an equal floor patch beside it scores about 0.5 and fails. SAM 2's own shadow from the default click measured 0.115 on F04 (box below the feet 0.055, SAM proposal filtered by a darkening test 0.181), so the segment stage's `shadow_method="auto"` uses a model-free photometric shadow for sam2 (pixels near the feet that are a near-uniform darkening of a temporal-median background, hardened at half the core darkness): 0.9904 on F04 on sam2's character masks, no shadow on F01 with a click on bare floor. It needs a static background (frames without one fall back to sam2's shadow) and finds no shadow painted in its own colour (use `--shadow-method backend`). No stage was added and no contract changed: the method runs inside the segment stage from the source frames and the character masks (WP-03c).
+
 ### O1. Web UI framework (WP-13)
 Candidates: a small FastAPI + vanilla JS app, or Gradio for speed. Decide at WP-13 start; default to whichever makes click-and-drag mask correction easiest.
 
