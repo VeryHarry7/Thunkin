@@ -173,3 +173,35 @@ def test_unpack_clips_boxes_past_the_frame_edge_and_checks_coverage():
     assert int(out[..., 3].sum()) == 200 * 6 * 6 and out[H - 6 :, :6, 3].all()
     with pytest.raises(PayloadError):
         unpack_layers(data, width=W, height=H, frames=[5, 6])
+
+
+def test_upscale2x_task_cpu_path_and_gpu_requirement():
+    from thunkin.remote.job import UnpackedJob
+    from thunkin.remote.tasks import TaskError, run_task
+
+    char, _ = make_layers(frames=[3, 4])
+    data = pack_layers(char)
+
+    def uj(params):
+        return UnpackedJob("upscale2x", "1", "none", params, 0, {"layers": data})
+
+    try:
+        import torch
+
+        has_cuda = torch.cuda.is_available()
+    except ImportError:
+        has_cuda = False
+    if not has_cuda:
+        with pytest.raises(TaskError, match="requires a CUDA GPU"):
+            run_task(uj({}))
+    outs, meta = run_task(uj({"require_gpu": False}))
+    out = unpack_layers(outs["layers"], width=2 * W, height=2 * H)["character"]
+    for f in char:
+        src_alpha = char[f][..., 3] > 0
+        up_alpha = out[f][..., 3] > 127
+        # same silhouette at twice the size (within a pixel of resampling at the edges)
+        assert abs(int(up_alpha.sum()) - 4 * int(src_alpha.sum())) < 0.1 * 4 * src_alpha.sum()
+        assert up_alpha[::2, ::2].shape == src_alpha.shape
+    assert meta["frames"] == 2
+    with pytest.raises(TaskError, match="version mismatch"):
+        run_task(UnpackedJob("upscale2x", "0", "none", {}, 0, {"layers": data}))
