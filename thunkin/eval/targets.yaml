@@ -24,6 +24,7 @@ targets:
   - {id: segment.iou.main, stage: segment, metric: mask_iou, fixtures: [F01, F02, F03, F04, F05, F09], comparator: ">=", threshold: 0.92}
   - {id: segment.iou.thin, stage: segment, metric: mask_iou, fixtures: [F06], comparator: ">=", threshold: 0.85}
   - {id: segment.boundary.thin, stage: segment, metric: mask_boundary_f, fixtures: [F06], comparator: ">=", threshold: 0.80}
+  - {id: segment.shadow_iou, stage: segment, metric: shadow_iou, fixtures: [F04], comparator: ">=", threshold: 0.60, note: provisional; frames where both shadows are empty are skipped}
   - {id: segment.occluder_spill, stage: segment, metric: occluder_spill, fixtures: [F03], comparator: "<=", threshold: 0.001, note: fraction of frame outside the GT occluder dilated 3 px}
 
   - {id: plate.psnr.static, stage: plate, metric: plate_psnr, fixtures: [F01, F04], comparator: ">=", threshold: 32.0, note: dB}

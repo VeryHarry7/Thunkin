@@ -48,6 +48,7 @@ Implemented in `thunkin.eval.metrics`. All take numpy arrays; all are documented
 | `scale_accuracy` | \|measured bbox height ratio − requested factor\| / requested factor, mean over frames with non-empty masks | scale |
 | `anchor_jitter` | std over frames of (anchor_t − anchor_{t−1}) − (gt_anchor_t − gt_anchor_{t−1}), on the anchor row y; the GT reference is the visible feet row (`anchor.y − lift_px`), so a feet-anchored transform is not penalised in airborne frames. Measured on the anchors the transform stage recorded (`edits/<edit_id>/cache/anchors.json`) when present, else on the output mask's lowest row, and the row is then marked FALLBACK (D16) | scale, smoothing |
 | `ground_contact_error` | mean \|transformed bottom-y − gt_anchor_y\| in px, frames where the figure is grounded | scale |
+| `shadow_iou` | mean over frames of \|A∩B\| / \|A∪B\| for the shadow mask, over frames where the prediction *or* the GT shadow is non-empty (both empty: skipped). Unlike `mask_iou`, a shadow predicted where GT has none scores 0 on that frame. Not applicable when both are empty everywhere (every fixture but F04) | segmentation (shadow) |
 | `occluder_spill` | per frame, predicted-occluder pixels outside the GT occluder dilated 3 px, divided by frame area; mean over frames. Reported for each occluder present in both prediction and GT (DECISIONS D19) | segmentation (occluders) |
 | `untouched_identity` | fraction of pixels outside the composite region (per frame: that frame's dilated hole ∪ its transformed layers' alpha > 0) that are bit-identical to the source; must be 1.0. A proportions edit is reported under both the composite and warp rows | composite, cleanup |
 | `occluder_integrity` | IoU of occluder pixels in output vs source frame, must be ≥ 0.999 | composite |
@@ -67,6 +68,7 @@ Numbers are Phase 1/2 exit targets on the fixture set using CPU backends unless 
 | segment | `mask_iou` | F01–F05, F09 | ≥ 0.92 |
 | segment | `mask_iou` | F06 | ≥ 0.85 |
 | segment | `mask_boundary_f` | F06 | ≥ 0.80 |
+| segment | `shadow_iou` (provisional) | F04 | ≥ 0.60 |
 | segment | `occluder_spill` | F03 | ≤ 0.001 |
 | plate | `plate_psnr` | F01, F04 (static) | ≥ 32 dB |
 | plate | `plate_psnr` | F02 (pan) | ≥ 28 dB |

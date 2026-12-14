@@ -37,6 +37,8 @@ def test_colorkey_meets_segment_targets(fixture_set, tmp_path, fid):
     report = _segment_copy(fixture_set, fid, tmp_path)
     if fid == "F03":  # colorkey's occluder spill is asserted separately below (D17, D19)
         report = Report([r for r in report.results if r.metric != "occluder_spill"])
+    if fid == "F04":  # colorkey's shadow is asserted separately below (WP-03c)
+        report = Report([r for r in report.results if r.metric != "shadow_iou"])
     assert_targets(report, "segment", [fid])
 
 
@@ -52,6 +54,20 @@ def test_colorkey_f03_occluder_spill(fixture_set, tmp_path):
     assert len(spill) == 1 and spill[0].value is not None
     # Measured with the fixture's default prompts: 0.1077 (10.8 percent of the frame) vs 0.001.
     assert_targets(Report(spill), "segment")
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="colorkey's F04 shadow measures 0.5963 against the provisional 0.60 shadow_iou target "
+    "added by WP-03c, which took colorkey's number as its reference; colorkey is a fixture/CI "
+    "backend (D17) and is not tuned",
+)
+def test_colorkey_f04_shadow_iou(fixture_set, tmp_path):
+    report = _segment_copy(fixture_set, "F04", tmp_path)
+    rows = [r for r in report.rows("segment", ["F04"]) if r.metric == "shadow_iou"]
+    assert len(rows) == 1 and rows[0].value is not None
+    assert_targets(Report(rows), "segment")
 
 
 @pytest.mark.xfail(

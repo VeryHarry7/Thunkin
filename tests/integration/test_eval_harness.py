@@ -70,6 +70,7 @@ def test_gt_as_output_scores_perfectly(selfcheck):
                 "warp_target_error": 0.0,
                 "plate_outside_hole_residual": 0.0,
                 "occluder_spill": 0.0,
+                "shadow_iou": 1.0,
             }[r.metric]
             assert r.value == pytest.approx(want, abs=1e-9), (fid, r.metric, r.params, r.value)
 
@@ -81,6 +82,37 @@ def test_gt_as_output_scores_zero_spill_and_residual(selfcheck):
     for fid, (_, _, report) in selfcheck.items():
         rows = [r for r in report.rows("plate") if r.metric == "plate_outside_hole_residual"]
         assert [r.value for r in rows] == [0.0], fid
+
+
+def test_gt_as_output_scores_perfect_shadow_iou(selfcheck):
+    rows = [r for r in selfcheck["F04"][2].rows("segment") if r.metric == "shadow_iou"]
+    assert [(r.value, r.status, r.threshold) for r in rows] == [(1.0, PASS, 0.6)]
+    # fixtures without a shadow: both masks empty on every frame, so not applicable, no row
+    f03 = selfcheck["F03"][2]
+    assert not [r for r in f03.results if r.metric == "shadow_iou"]
+    assert any("F03 shadow_iou: not applicable" in n for n in f03.notes)
+
+
+def test_floor_spill_fails_the_shadow_target(selfcheck, tmp_path):
+    """GT shadow plus a floor patch as large as the shadow beside it scores about 0.5."""
+    project, gt, _ = selfcheck["F04"]
+    mut = copy_project(project, tmp_path / "F04")
+    proj = Project.open(mut)
+    shadow = proj.read_masks("s001", "c1", kind="shadow")
+    spilled = {}
+    for t, m in shadow.items():
+        ys, xs = np.nonzero(m)
+        m = m.copy()
+        shifted = np.zeros_like(m)
+        dx = int(xs.max() - xs.min()) + 4  # beside it, not overlapping
+        shifted[ys, np.clip(xs + dx, 0, m.shape[1] - 1)] = 255
+        spilled[t] = np.maximum(m, shifted)
+    proj.write_masks("s001", "c1", spilled, kind="shadow")
+    report = evaluate(mut, gt, stages=["segment"])
+    (row,) = [r for r in report.rows("segment") if r.metric == "shadow_iou"]
+    assert 0.45 < row.value < 0.55 and row.status == FAIL
+    with pytest.raises(AssertionError, match="shadow_iou"):
+        assert_targets(report, "segment", ["F04"])
 
 
 def test_synthetic_spill_fails_the_target(selfcheck, tmp_path):
