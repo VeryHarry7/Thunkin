@@ -12,7 +12,7 @@ WP-00 scaffold [merged]
   ├── WP-02 shots [merged]
   ├── WP-03 segmentation [merged] ── WP-03b one-click sam2 [merged] ── WP-03c shadow + corrections [in progress]
   │     └── WP-04 clean plate [merged]
-  │           └── WP-05 scale [merged] ── WP-05b ground anchor [in progress]
+  │           └── WP-05 scale [merged] ── WP-05b ground anchor [merged]
   │                 └── WP-06 composite + render [merged]
   │                       └── WP-07 CLI + end-to-end [merged]          ══► M1 (needs the lead's real-clip rating)
   ├── WP-09 point tracking [merged] ─────────────┐ (skeleton = motion conditioning)
