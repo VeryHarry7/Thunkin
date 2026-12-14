@@ -31,7 +31,7 @@ Dropped: WP-08 proportion warp (D20). Deferred: generative cleanup pass (was par
 | done | WP-03b, WP-12c (merged 2026-12-13) | — |
 | now | WP-03c, WP-05b (M1 quality: sam2 shadows and corrective clicks; `ground` anchor, O9) | none |
 | on hold | WP-10 (lead's call, 2026-12-13: finish Phase 1 stages first; provider not yet chosen) | lead resumes it |
-| next | WP-10 real-provider adapter | lead picks a provider (DECISIONS O12) and adds its key via the environment's credential store |
+| next | WP-10 real-provider adapter | lead adds the Modal token (D24) via the environment's credential store |
 | then | WP-11 | M1 signed off (real clips, sam2) and M2 |
 | later | WP-13, WP-15 | M3 |
 
