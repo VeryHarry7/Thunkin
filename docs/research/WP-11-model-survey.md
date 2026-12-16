@@ -1,5 +1,7 @@
 # WP-11 model survey: prompted character regeneration for animation
 
+> **Reviewer note (2026-12-16):** spot-checked SCAIL-2 (weights MIT per its model card, code Apache-2.0 per a mirror), NoobAI-XL (FAIPL-1.0-SD), and the Tencent Hunyuan territory clause (excludes the EU, UK and South Korea, and covers displaying outputs there). Illustrious-XL's licence is reported inconsistently: this survey says CreativeML OpenRAIL-M, while some sources say FAIPL-1.0-SD. Check the specific checkpoint's licence file. Either is acceptable under D26, and the copyleft terms apply to distributing models, not outputs.
+
 Research only. No model was downloaded or run. Every licence, size and speed claim below is from the source linked in §9, read on 2026-12-14; the anime update for D26 (§1, §3.4–§3.8, §4–§7) was read on 2026-12-16. Claims marked **unverified** are from secondary sources, extrapolated, or could not be confirmed. Costs are estimates from Modal's list prices in `thunkin/remote/modal_settings.py` (EU region, ×1.15), not measurements.
 
 Scope: the two remote steps in WP-11. (A) **Preview**: edit one keyframe crop from a prompt. (B) **Propagation**: regenerate the character in every frame from the approved keyframe while following the original motion. The output is an RGBA character layer that the WP-06 compositor puts over the plate. Only crops, masks, the WP-09 skeleton, the reference and the prompt leave the machine (D22, D24).
