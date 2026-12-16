@@ -81,6 +81,13 @@ Lead's choice, 2026-12-14: Modal (serverless, our own container and open-licence
 ### D25. `shadow_iou` guards the shadow; sam2 runs use the photometric shadow
 `shadow_iou` (shadow-mask IoU over frames where the prediction or GT is non-empty, so an invented shadow scores 0) is reported under stage `segment`, target ≥ 0.60 on F04 (provisional; colorkey's 0.5963 was the reference and is now a strict xfail, colorkey not tuned). GT as output scores 1.0; GT plus an equal floor patch beside it scores about 0.5 and fails. SAM 2's own shadow from the default click measured 0.115 on F04 (box below the feet 0.055, SAM proposal filtered by a darkening test 0.181), so the segment stage's `shadow_method="auto"` uses a model-free photometric shadow for sam2 (pixels near the feet that are a near-uniform darkening of a temporal-median background, hardened at half the core darkness): 0.9904 on F04 on sam2's character masks, no shadow on F01 with a click on bare floor. It needs a static background (frames without one fall back to sam2's shadow) and finds no shadow painted in its own colour (use `--shadow-method backend`). No stage was added and no contract changed: the method runs inside the segment stage from the source frames and the character masks (WP-03c).
 
+### D26. WP-11 scope answers from the lead (2026-12-16)
+- **Style target is anime** (2D anime, at most 3D CG anime-style); not realism, not Western flat cartoon in particular. Model choice and benchmarks are judged on anime footage.
+- **Licences:** the project will not be monetised. Revenue-capped licences (e.g. LTX-2.x, FLUX Kommunity) are acceptable. Whether strictly non-commercial weights are acceptable is pending the lead's confirmation (it would widen the anime image-model options).
+- **Territory-restricted licences** that exclude the EU/UK (Tencent Hunyuan, MiniMax) stay excluded: compute runs in the EU (D24).
+- **GPU tier:** H100 in Modal's `eu` region where available; per-task GPU setting needed (WP-10's is global). Default per-job cap stays $2 until real costs are measured.
+- **Occluders after a shape change:** v1 re-layers with the original occluder masks.
+
 ### O1. Web UI framework (WP-13)
 Candidates: a small FastAPI + vanilla JS app, or Gradio for speed. Decide at WP-13 start; default to whichever makes click-and-drag mask correction easiest.
 
@@ -104,6 +111,9 @@ WP-09 measured pyramidal LK at 48.8 px `track_error` on F10 (target 2.0): flat-c
 
 ### O10. `articulated` assumes rigid, constant-length limbs
 Real animation uses squash-and-stretch, foreshortening and smears; the fixtures do not. The tracker's behaviour on real footage is unmeasured and may be poor. Before M2, run it on the lead's real clips; if it fails, evaluate a TAPIR-family learned tracker (Apache-2.0, weights license and size to be confirmed). WP-08 must tolerate low-confidence points and should ask users to seed shoulders and knees, not only hips and ankles (hips+ankles alone measured 57.3 px).
+
+### O13. Elbow and face points for pose conditioning
+The WP-11 survey's pose-driven video models expect elbows and face points; WP-09's skeleton has neither, and human-trained pose detectors may fail on anime proportions. Options: ask the user to seed elbows (and face points) in the selection step, or run a pose detector on the original crops and merge it with WP-09. Lead's call (2026-12-16): revisit after the first WP-11 benchmark results, only if pose drift shows up.
 
 ### D17. M1 is signed off with the `sam2` backend, not `colorkey`
 `colorkey` is a fixture/CI backend tuned to flat synthetic figures; WP-07 confirmed visible failures with it even on the fixtures (O11). The real-clip M1 evaluation runs with `--backends segment=sam2` after WP-03b lands. A median ≥ 3 obtained with `colorkey` does not count.
