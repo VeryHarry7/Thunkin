@@ -1,6 +1,6 @@
 # WP-11 model survey: prompted character regeneration for animation
 
-Research only. No model was downloaded or run. Every licence, size and speed claim below is from the source linked in §9, read on 2026-12-14. Claims marked **unverified** are from secondary sources, extrapolated, or could not be confirmed. Costs are estimates from Modal's list prices in `thunkin/remote/modal_settings.py` (EU region, ×1.15), not measurements.
+Research only. No model was downloaded or run. Every licence, size and speed claim below is from the source linked in §9, read on 2026-12-14; the anime update for D26 (§1, §3.4–§3.8, §4–§7) was read on 2026-12-16. Claims marked **unverified** are from secondary sources, extrapolated, or could not be confirmed. Costs are estimates from Modal's list prices in `thunkin/remote/modal_settings.py` (EU region, ×1.15), not measurements.
 
 Scope: the two remote steps in WP-11. (A) **Preview**: edit one keyframe crop from a prompt. (B) **Propagation**: regenerate the character in every frame from the approved keyframe while following the original motion. The output is an RGBA character layer that the WP-06 compositor puts over the plate. Only crops, masks, the WP-09 skeleton, the reference and the prompt leave the machine (D22, D24).
 
@@ -8,40 +8,68 @@ Scope: the two remote steps in WP-11. (A) **Preview**: edit one keyframe crop fr
 
 ## 1. Summary and ranked recommendation
 
-### Primary pipeline
+**Revised 2026-12-16 for D26.** The target style is anime (2D, at most 3D CG anime-style). Non-commercial and revenue-capped licences are now acceptable. Territory-restricted licences are kept in consideration. Identity must come from images, in three levels: **L1** the approved keyframe, **L2** a generated character sheet (several angles and expressions), **L3** a small character LoRA trained on that sheet. The pre-D26 ranking (Qwen-Edit + Wan2.2-Animate, VACE as the fallback) is kept as an A/B arm in the benchmark (§6). New material is in §3.4–§3.8.
 
-| Step | Model | Licence (code / weights) | GPU | Est. cost |
-|---|---|---|---|---|
-| Preview | **Qwen-Image-Edit-2511**, optionally with the Lightning 4/8-step LoRA. Inputs: the crop on a flat key colour plus a keypoint map drawn from the WP-09 skeleton (multi-image input). | Apache-2.0 / Apache-2.0 | H100 80 GB (bf16). L40S 48 GB only with FP8 or offload. | ≈ $0.30–0.60 per batch of 4 candidates, mostly cold start |
-| Preview A/B | **FireRed-Image-Edit-1.1**, the same `QwenImageEditPlusPipeline` class, so it is a drop-in weight swap | Apache-2.0 / Apache-2.0 | same | same |
-| Propagation | **Wan2.2-Animate-14B** in *animation* mode. Inputs: the approved keyframe (on the key colour) as the reference image; a pose video drawn from the WP-09 skeleton, filled in by ViTPose where needed; face crops taken from the original frames for expression. Clips run in 77-frame segments with 1–5 overlap frames, all in one job. | Apache-2.0 / Apache-2.0 | H100 80 GB | ≈ **$0.45–0.60 per 5 s shot** (≈ $0.35–0.45 if the shot is animated on twos and only unique drawings are generated); ≈ $0.90 per 10 s shot |
-| Propagation A/B | **Wan-Animate-2 (Wan2.2-Animate-2-14B, Distilled)**. It reads the driving video directly, with no pose extraction: the driving video is the original character crop on the key colour. 10 steps, no CFG. | Apache-2.0 / Apache-2.0 | H100 or H200 (single-GPU setup **unverified**) | ≈ $0.25–0.40 per 5 s shot (**unverified**, extrapolated) |
-| Matte | The model generates on a flat key colour. We chroma-key that, then refine the edge with sam2 (already in Thunkin), and add BiRefNet if edges are poor. | Apache-2.0 / MIT | same container | ≈ 0 |
+### Primary pipeline (anime)
 
-**Main risk: cartoon motion conditioning.** Wan-Animate is trained on human video and is driven by a 2D body skeleton plus face crops. On off-model cartoon proportions, squash-and-stretch and smears, the skeleton may be wrong or missing. The WP-09 skeleton has no elbows and no face points. The failure would be limbs that do not move in step, and mouth shapes that are lost in dialogue. Wan-Animate-2 removes the skeleton but adds the opposite risk: it may copy the *original* silhouette from the driving video and so cancel out build or age changes. Neither model has published anime or flat-colour results (§3.2). This is why checkpoint B starts with an A/B between the two (§6).
+| Step | Model | Identity level | Licence (code / weights) | Where, GPU | Est. cost |
+|---|---|---|---|---|---|
+| Caption (once per edit) | **WD EVA02-Large tagger v3** on the original keyframe crop gives booru tags. They feed the anime refine prompt directly and are templated into the natural-language caption that the video model needs (§3.8). | — | Apache-2.0 / Apache-2.0 | **local CPU** (≈ 1–3 s per image, **unverified** estimate) | 0 |
+| Preview edit | **Qwen-Image-Edit-2511** (+ Lightning LoRA). Inputs: the crop on a key colour plus a keypoint map, as before. | — | Apache-2.0 / Apache-2.0 | H100 | ≈ $0.26–0.53 per batch of 4 |
+| Anime refine pass (new) | **NoobAI-XL 1.1** (A/B: **Illustrious-XL v2.0**) img2img at denoise ≈ 0.3–0.45. Control: an anime line-art ControlNet extracted from the *edited* image. Prompt: the WD tags of the original plus the tags of the edit. It pulls the DiT editor's output back to anime line weight and cel colour without changing the design. | — | NoobAI: FAIPL-1.0-SD; Illustrious: CreativeML OpenRAIL-M; lineart ControlNet: FAIPL-1.0-SD | same container, ≈ 10–12 GB | + ≈ $0.02–0.05 |
+| Character sheet (L2) | **Qwen-Image-Edit-2511 + the Multiple-Angles LoRA** (fal, Apache-2.0), run from the approved keyframe: 6 views plus 4 expressions, each refined as above. A/B: **Index-AniSora V3.2** 360° rotation from the front view (anime-trained), with frames picked from the orbit. | L2 | Apache-2.0 throughout | H100 | ≈ $0.40–1.00 per sheet, once per edit |
+| Propagation | **SCAIL-2** (Z.ai, Jun 2026, 14B, Wan2.1-based). Use *pose-driven* mode for build or age edits, so the silhouette is free to change, and *end-to-end* mode (the original crop on the key colour as the driving video) for outfit and colour edits. Reference: the approved keyframe (L1). With a sheet (L2), use the sheet view closest to the shot's orientation, or its experimental zero-shot multi-reference. | L1, then L2 | Apache-2.0 / MIT | H100 | ≈ $0.84 per 5 s shot at 20 steps with CFG; ≈ $0.58 if on twos; up to ≈ $1.37 at 40 steps (**unverified** extrapolation, §9) |
+| Propagation A/B | **Wan2.2-Animate-14B** (L1 only: one reference image, no text, LoRAs not recommended) and **Wan-Animate-2 Distilled** (L1; needs a caption). Both are kept from the pre-D26 ranking. | L1 | Apache-2.0 / Apache-2.0 | H100 | $0.45–0.60 / $0.25–0.40 |
+| Matte | Key colour, then sam2 edge refinement. Unchanged (§3.3). | — | Apache-2.0 / MIT | same | ≈ 0 |
 
-Secondary risks:
-- **Timing on twos and threes.** Video models produce smooth motion at 16–30 fps. If they interpolate over held drawings, the result stops looking like the source animation.
-- **Line wobble and colour drift** in flat regions, because the VAE does not preserve exact palettes.
+**Why SCAIL-2 moves ahead of Wan-Animate for anime.** It is the only open character-animation model with any published anime evidence on the *driving* side. SCAIL (v1) trains on 2D and 3D animation, MMD and Live2D footage. Its paper shows "thin-limb anime characters" and "reverse driving", where an anime character's motion drives another figure. SCAIL-2 adds an end-to-end mode with no skeleton, so it does not depend on a human pose detector working on anime proportions, and the WP-09 elbow and face gap (O13) matters less. It has both pose-driven and end-to-end modes, an experimental multi-reference input, and native ComfyUI support.
+- This evidence is **author-selected figures, not an anime benchmark**. SCAIL-2 itself publishes no anime evaluation.
+- Its cost and VRAM are **unverified**: the README gives no figures.
 
-### Fallback pipeline
+**Fallback pipeline: Wan2.1-VACE-14B** (or Wan2.2-VACE-Fun-A14B), Apache-2.0. It is the only open model with all of these at once:
+- several reference images, so the L2 sheet views can be passed as `src_ref_images`;
+- pose, layout-mask or scribble control;
+- the approved keyframe pinned as a known frame;
+- Wan2.1-T2V-14B LoRAs: an L3 character LoRA, plus anime style LoRAs such as `wan-flat-color-v2` (Apache-2.0).
 
-Same preview. Propagation uses **Wan2.1-VACE-14B** or **Wan2.2-VACE-Fun-A14B** (Apache-2.0, VideoX-Fun / ComfyUI). Inputs:
-- the approved keyframe as the reference image, and also as a *known frame* at its own index (VACE temporal mask);
-- a control video combining the pose skeleton with a dilated original mask (layout) or soft line art (scribble), with control strength set per edit type.
+Cost: ≈ $0.60–0.90 per 5 s shot, plus ≈ $1–3.50 once per character design if L3 is used (§3.6). It needs the caption (§3.8), because VACE leans on text more than Animate does.
 
-GPU: H100 (≈ 64 GB of weights for the A14B MoE pair, so A100-80GB or H100). Cost ≈ $0.60–0.90 per 5 s shot at 81-frame chunks (estimate).
-- Advantage: more explicit control (mask, scribble, keyframe pinning) and a mature toolchain.
-- Main risk: weaker identity and face fidelity than Animate (no face adapter), and more identity drift across chunks.
+**Recolour-only edits** ("red coat", silhouette kept): **BasicPBC** (CVPR 2024; S-Lab licence, non-commercial, now admissible). It paint-bucket-colours the *original* line art from the approved keyframe, so flat colours are exact and nothing flickers. It needs clean line art with closed regions (its `trappedball` mode handles gaps). EbSynth (ReEzSynth, MIT) stays as the CPU fallback.
 
-Cheap fallback for recolour-only edits ("red coat", where the silhouette does not change): per-keyframe Qwen-Image-Edit plus **EbSynth-style keyframe propagation** (ReEzSynth, MIT). Near-zero GPU cost, but it fails on any change of shape.
+**Which identity level?**
+- Start at **L1** for every candidate.
+- **L2** costs ≈ $0.40–1.00 once per edit and helps only models that take more than one reference (VACE, SCAIL-2 experimental, Phantom, HY-OmniWeaving, LTX "Ingredients"). For the single-reference animators, L2 means choosing the best view as the reference.
+- **L3** costs ≈ $0.80–3.50 and 10–35 min on an H100 for a Wan 14B LoRA, or ≈ 10 min for an SDXL LoRA (**unverified** estimates). That is minutes to tens of minutes, not seconds, so it is practical **once per character design**, cached and reused across shots, not per preview iteration. Wan2.2-Animate advises against Wan2.2 LoRAs, so L3 applies to the VACE fallback and to the refine pass.
+
+**Estimated total per edit:**
+- first 5 s shot of a new edit: preview ≈ $0.26–0.53, plus sheet ≈ $0.41–1.04 (L2 only), plus propagation ≈ $0.58–0.84, so **≈ $1.25–2.41** (≈ $0.84–1.37 with L1 only);
+- each further shot with the same edit: **≈ $0.58–0.84**.
+
+Preview, sheet and propagation are separate jobs, so each stays under the $2 per-job cap (D26).
+
+**Runs locally on CPU:** tagging, caption templating, key-colour choice, line-art extraction for ControlNet and BasicPBC inputs, held-drawing detection and re-holding, chroma key and palette re-flattening, the metrics, and compositing. Optionally a small VLM caption (Qwen3-VL-2B/4B, Apache-2.0; CPU speed **unverified**).
+
+**Territory-restricted models (D26).**
+- **HY-OmniWeaving** (Tencent, Apr 2026, built on HunyuanVideo-1.5) is the closest functional match: it edits a source video from a text prompt plus 1–4 reference images. But it shows no anime results, so it is not "clearly better".
+- Its licence (Tencent HY Community) forbids anyone to "use, reproduce, modify, distribute, or display the Tencent HY Works, **Output** or results … outside the Territory", and the Territory excludes the EU, UK and South Korea. **Moving the GPU step out of the EU does not fix this if the lead views or uses the output in the EU or UK.**
+- MiniMax-H3 and H3-Image also exclude the **USA**, where Modal is based and where its non-EU regions are. They forbid using outputs to improve other models, so an L3 LoRA trained on an H3-made sheet would breach the licence. H3-Image is also 33B, plus a 66.7 GB encoder.
+- Recommendation: keep both families listed but out of the benchmark, unless the lead confirms they are based outside the EU, UK and South Korea (§7, Q2).
+
+### Top risks (anime)
+
+1. **Shape edits and motion.** End-to-end drivers (SCAIL-2 end-to-end, Wan-Animate-2) may copy the original silhouette and so cancel out "more muscular". Pose-driven modes need a pose on anime frames, where human-trained detectors may fail. This is why the benchmark tests both modes (§6).
+2. **Anime line and colour through a video VAE.** Wan-family VAEs are not palette-exact. The refine pass fixes the *keyframe* only. Re-flattening every frame is the planned mitigation, and a per-frame SDXL refine would add flicker. No open video model publishes line or palette fidelity.
+3. **Timing on twos and threes** (unchanged): generate the unique drawings, then re-hold them.
+4. **Identity at angles the keyframe does not show.** A single keyframe gives no back or side view. L2 is the fix, but sheet views are generated, so a wrong sheet bakes in a wrong design. The user should approve the sheet, not only the keyframe (§7).
+5. **Unverified cost and VRAM** for SCAIL-2 and Wan-Animate-2 on a single H100, and H100 availability in Modal's `eu` region (still **unverified**).
 
 ### Watch list (benchmark if the primary fails)
 
-These are newer and less proven, but match our flow closely:
-- **JoyAI-Video-Edit 1.1** (Apache-2.0, 16B, Aug–Nov 2026). Instruction and reference-image video editing that propagates an edited keyframe; it explicitly does reference-guided character replacement. About 28 GB peak at 480p.
-- **Loxi-Edit** (Apache-2.0, Wan2.1-1.3B based, Dec 2026 preview). Reference-guided character replacement that names anime characters explicitly.
-- **LTX-2.3 / 2.5** (LTX-2 community licence: free under $10M annual revenue). Keyframe conditioning plus pose, depth or canny IC-LoRAs, and an Alpha-Gen IC-LoRA that outputs mattes. Faster than Wan, but its licence is less permissive.
+- **One-to-All Animation 14B** (Apache-2.0, Nov 2025): alignment-free animation, built for reference and driver proportion mismatch. It adds a 1,000-image cartoon and anime dataset and reports metrics on a cartoon test set (author's own).
+- **LTX-2.5 + "Ingredients" IC-LoRA** (LTX-2.x Community Licence, free under $10M revenue): conditions on *one composite reference sheet*, which is L2 in a single image. Its examples are 3D and Pixar-style, not anime, and it is not known whether it stacks with a pose IC-LoRA.
+- **JoyAI-Video-Edit 1.1** and **Loxi-Edit** (Apache-2.0): unchanged from the first survey. Loxi-Edit *claims* anime references.
+- **Index-AniSora-AnyMask** (Oct 2025): anime-trained image-to-video with spatial and temporal masks. It does not take a driving signal from our original, so it fits only as a sheet or in-between tool.
+- **AnimeAdapter** (May 2026): a single-reference anime appearance adapter for Stable Diffusion. The code is "to be released upon acceptance".
 
 ---
 
@@ -55,7 +83,10 @@ These are newer and less proven, but match our flow closely:
 | Line art of the crop (derivable from the crop by a local edge or line extractor) | derived | VACE scribble; ToonComposer (sketch keyframes); AniSora V3 line-art guidance (demo only, not released, §3.2); LTX canny. Too strong for shape-changing edits: it locks in the *old* silhouette. |
 | Approved keyframe (reference.png) | yes | every propagation candidate (reference image or pinned frame) |
 | Clean plate | **no** (D24 rule) | Only Wan-Animate *replacement* mode needs the environment. We do not need it: we generate on a key colour and composite locally. Keep the plate local. |
-| Prompt text | yes | all; Wan-Animate-2 also needs an appearance caption (see §7, Q5) |
+| Prompt text | yes | all; its weight varies by model (§3.8). Wan2.2-Animate ignores it; Wan-Animate-2, SCAIL-2 and VACE need a caption |
+| WD tagger tags of the original crop (local CPU, added for D26) | yes, as text | anime refine pass (native prompt format); caption template for SCAIL-2, VACE and Wan-Animate-2 |
+| Character sheet, L2 (≈ 10 generated views and expressions, approved by the user) | yes | VACE (several `src_ref_images`), SCAIL-2 (experimental multi-reference), LTX Ingredients (one composite image); best-view selection (done locally) for single-reference models |
+| Character LoRA, L3 (trained remotely on the sheet) | stays remote, cached | VACE and the refine pass. Not Wan2.2-Animate (its README advises against Wan2.2 LoRAs). |
 
 **Design consequence: match control strength to the edit type.**
 - Recolour or outfit edits: strong control (line art or gray plus mask).
@@ -80,8 +111,8 @@ VACE and Wan-Fun expose this directly (`control_context_scale`, choice of condit
 | **Step1X-Edit v1.x**, **OmniGen2**, **BAGEL**, **LongCat-Image-Edit**, **HiDream-E1.1** | Older instruction editors (2025) | Outscored by the above on GEdit (vendor tables) | All Apache-2.0 or MIT (HF cards) | 7–20B | maintained to varying degrees; kept as fallbacks only |
 | **Qwen-Image-Layered** (Dec 2025) | Decomposes an image into RGBA layers | Useful to get alpha for the preview without keying | Apache-2.0 | **unverified** | diffusers |
 | **Anime SDXL family** (Illustrious-XL, NoobAI-XL, Animagine-XL 4) + ControlNet lineart/openpose + IP-Adapter | Strong anime priors with explicit line-art control: best at *keeping* line weight. But there is no instruction following: an edit means writing a full prompt and inpainting. | Very strong anime style (community standard) | Illustrious: CreativeML OpenRAIL-M; Animagine 4: OpenRAIL++-M; NoobAI: FAIPL-1.0-SD (use restrictions; derivatives must stay open: **check before shipping**) | ≈ 10–12 GB, a few seconds per image on an L4 | very mature (ComfyUI, diffusers) |
-| *Evaluated, not shippable:* **Qwen-Image-2.1** (Sep 2026) | 7B unified generation and editing, **native RGBA**, masks, up to 10 references: on paper the best fit for our layer output | — | **Qwen Research Licence: non-commercial only** | 7B | diffusers |
-| *Evaluated, not shippable:* **FLUX.1 Kontext [dev]**, **FLUX.2 [dev]**, **FLUX.2 klein 9B** | Strong instruction editors | — | FLUX non-commercial licence | 12–32B | mature |
+| *Re-admitted (D26):* **Qwen-Image-2.1** (Sep 2026) | 7B unified generation and editing, **native RGBA**, masks, up to 10 references: on paper the best fit for our layer output | — | **Qwen Research Licence: non-commercial only** | 7B | diffusers |
+| *Re-admitted (D26):* **FLUX.1 Kontext [dev]**, **FLUX.2 [dev]**, **FLUX.2 klein 9B** | Strong instruction editors | — | FLUX non-commercial licence | 12–32B | mature |
 
 Line art and flat colour: none of the open instruction editors publishes line-weight or palette fidelity. The usual failure modes of DiT editors on cel art are anti-aliased or "painted" shading creeping into flat fills, line thickness changing, and slight hue drift. Our own measurements in §6 must decide this. Mitigations to test:
 1. Ask for "keep flat cel shading and the same outline weight" in the prompt.
@@ -94,6 +125,9 @@ Line art and flat colour: none of the open instruction editors publishes line-we
 |---|---|---|---|---|---|---|---|
 | **Wan2.2-Animate-14B** (Sep 2025) | Reference image + per-frame pose video (ViTPose whole-body) + face crops (Face Adapter). Modes: *animation* (reference moved by the driving motion) and *replacement* (into the original scene with SAM2 mask + Relighting LoRA). | The paper claims skeletons "generalise better to non-humanoid characters" than SMPL and lists cross-style transfer, but shows **no anime or flat-colour results**. Community anime results not found (**unverified**). | Apache-2.0 (Wan2.2) / Apache-2.0. **Preprocessor trap:** its bundled person detector is YOLOv10m (THU-MIG/yolov10, **AGPL-3.0**). Replace it with our own mask bbox. ViTPose code is Apache-2.0. | Single-GPU with `--offload_model`. No official Animate timing. Extrapolated from the official Wan2.2-A14B single-GPU table (40 steps + CFG, 480p, 81 frames: 5.4 min on H100, 13.1 min on A100, 41 GB peak): ≈ 4 s per DiT pass. Animate default 20 steps, no CFG ≈ 1.5–2 min per 77-frame segment on H100 (**unverified**). | 77 frames per segment; next segment conditioned on the last 1 or 5 frames of the previous one (paper §3) | Official code; ComfyUI native (Mix/Move workflows); diffusers pipeline; Kijai wrapper | Body-shape mismatch "may cause deformation" (paper limitation); 2D-skeleton ambiguity; missing keypoints. The README says LoRAs trained on Wan2.2 are not recommended for Animate, so distillation LoRAs are a risk. |
 | **Wan-Animate-2 (Wan2.2-Animate-2-14B, Base and Distilled)** (Aug 2026) | Reference image + **raw driving video** (no pose extractor) + text; viewpoint control. A Lite real-time variant is described but its weights are not listed. | Demo reference is an illustrated cat character; no anime evaluation. No replacement mode documented (character animation only). | Apache-2.0 / Apache-2.0 | Repo defaults are tuned for 8×A800 at 720p; 480p tested on 2×A800. **Single-GPU feasibility unverified.** The Distilled model runs 10 steps without CFG (≈ 4–8× fewer DiT passes than Animate v1 with CFG). | not documented (**unverified**) | diffusers `WanAnimate2Pipeline` (PR #14412). The HF card says ComfyUI is done; the GitHub README still lists ComfyUI as to-do. Contradictory. | Possible shape and appearance leakage from the driving video (our hypothesis, untested); needs an LLM-written caption in its own format |
+| **SCAIL-2** (Z.ai, Jun 2026; added for D26) | Reference image(s) + driving video, *end-to-end* (latent visual information concatenated in context, no skeleton) or *pose-driven*; animation and replacement modes; SAM3 masks select the character | SCAIL v1 data includes 2D/3D animation, MMD and Live2D; v1 paper shows anime characters and anime-as-driver (§3.7). SCAIL-2: no anime evaluation | Apache-2.0 (zai-org/SCAIL-2) / MIT (HF) | 14B (Wan2.1). VRAM and timing **not published**; a "VRAM-friendly version" exists. 512p or 704p ("pose-driven performs better at 704p"). | 81-frame training clips; ComfyUI defaults: 81-frame segments, 5 overlap frames | ComfyUI native (Comfy-Org/SCAIL-2), GGUF builds, MLX port | Same silhouette-leakage risk as Animate-2 in end-to-end mode; multi-reference "not optimized" |
+| **One-to-All Animation 14B** (Nov 2025) | Reference image + pose; alignment-free (handles reference and driver proportion mismatch) | Cartoon and anime reference set with author metrics (§3.7) | Apache-2.0 (code and weights) | 14B (Wan-based); **unverified** | — | research code; Kijai pose-scaling node | 2D pose from the driver |
+| **HY-OmniWeaving** (Tencent, Apr 2026; added for D26) | Text + image(s) + source video to edited video; reference-to-video; 1–4 reference images; keyframes | No anime evidence | Tencent HY Community: **excludes the EU, UK and South Korea, including use or display of outputs** | HunyuanVideo-1.5 base (8.3B per secondary sources); example config uses 8 GPUs, CPU offload on by default | — | official scripts | territory |
 | **Wan2.1-VACE-14B / Wan2.2-VACE-Fun-A14B** | All-in-one: reference-to-video, control video (pose, depth, scribble, gray, layout, flow), masked V2V, any frame pinned through the temporal mask; combinable | General model. AniSora shows Wan bases handle anime well when fine-tuned; VACE itself has no anime evaluation. | Apache-2.0 (ali-vilab/VACE, VideoX-Fun) / Apache-2.0 | 14B (2.1) or 2×14B MoE (2.2, 64 GB on disk). ≈ 41 GB peak at 480p (from the base Wan table). ≈ 1.5–3 min per 81-frame chunk on H100 at 20–40 steps (**unverified**). | 81 frames (trained at 16 fps); chunk with overlap and pin the last frames of the previous chunk | Mature: ComfyUI native, Kijai wrapper, VideoX-Fun, diffusers (2.1) | Reference identity weaker than in Animate; chunk-to-chunk drift; control too strong locks the old silhouette |
 | **Wan2.2-Fun-A14B-Control** | Reference image + control video (canny, depth, pose, MLSD, trajectory) | as VACE | Apache-2.0 / Apache-2.0 | as VACE | 81 frames, 16 fps | VideoX-Fun, ComfyUI | as VACE |
 | **Index-AniSora V3.x** (Bilibili) | Wan2.1/2.2 I2V fine-tuned on >10M anime clips; arbitrary-frame (first/mid/last) guidance. The README *demos* line-art-guided "video style transfer" from edited first/last frames and pose/depth/line-art guidance, but the released scripts only cover arbitrary-frame I2V and 360° rotation. | **Best anime prior of any open video model** (IJCAI'25; anime benchmark) | Apache-2.0 / Apache-2.0 | 14B; "5 s 360p in 8 s" (multi-GPU, vendor); 8-step V3.2 | 81 frames at 16 fps | research code; ComfyUI via Wan loaders (**unverified**) | Keyframe-only control does not follow our original motion. Useful as a base for a future anime LoRA, or if the guided variant is released. |
@@ -118,130 +152,285 @@ This keeps line art crisp but follows the original motion only at the keyframes.
 
 Generate on a flat key colour that is not in the reference's palette (computed locally from the reference). Chroma-key it, then refine the edge with sam2 (Apache-2.0, already a backend). Alternatives: BiRefNet (MIT) per frame; the LTX-2.5 Alpha-Gen IC-LoRA (LTX licence); Qwen-Image-2.1 native RGBA (non-commercial). Measure boundary F against the original mask on non-shape edits (brief item 7).
 
+### 3.4 Anime image models for the preview and keyframe edit (added for D26)
+
+None of these models publishes an identity-retention measurement for "edit an existing anime character". The identity columns below are **expectations from how each model works, not measurements**, and §6 must measure them. Licences are from the Hugging Face model cards, read on 2026-12-16 (§9).
+
+#### Anime base models (text-to-image; edits go through img2img or inpaint)
+
+| Model | Arch / size | How an edit of an existing frame is done | Expected identity retention: older / more muscular / new outfit / different character | Licence | VRAM | Maturity |
+|---|---|---|---|---|---|---|
+| **NoobAI-XL 1.1 (eps) / V-pred 1.0** (Laxhar, Nov–Dec 2024) | SDXL U-Net, 2.6B, booru-tag prompts | Inpaint inside a dilated character mask, with an anime line-art ControlNet (`noob-sdxl-controlnet-lineart_anime`), an OpenPose ControlNet, or the NoobAI inpainting ControlNet. Appearance carried over by `Noob_ipadapter` or reference-only attention. Denoise sets how much changes. | **Outfit: good.** Mask the clothes and keep line art outside them, and the face is untouched. **Older: fair.** Head inpaint with age tags; anime identity lives in hair, eyes and palette, which age tags also change. **Muscular: fair to poor.** Line-art control must be dropped on the body (pose plus dilated mask), so the body is redrawn from tags. **Different character: good** (text-to-image plus OpenPose). Edits are written as *tags*, not instructions. | FAIPL-1.0-SD: a copyleft "SD variant". Derivatives, including LoRAs, must use the same licence, and network users of a *modified* model must be offered its source. Outputs are not covered. NoobAI ControlNets: FAIPL. `Noob_ipadapter`: OpenRAIL-M. NoobAI inpaint ControlNet (Wenaka): Apache-2.0. | ≈ 8–12 GB; seconds per image | Very mature (ComfyUI, diffusers, kohya); the largest anime ControlNet and LoRA ecosystem |
+| **Illustrious-XL v2.0** (OnomaAI, Apr 2025; v1.0/1.1 earlier) | SDXL, 2.6B | As NoobAI. Illustrious OpenPose and soft-edge ControlNets exist (community; licences untagged). | As NoobAI. | CreativeML OpenRAIL-M (use restrictions only) | ≈ 8–12 GB | Very mature. OnomaAI's later models (an "Illustrious Z" is mentioned by secondary sources) are **not on Hugging Face** (**unverified**). |
+| **Animagine XL 4.0** (Cagliostro, Jan 2025) | SDXL | As above | As above | OpenRAIL++-M | ≈ 8–12 GB | Mature |
+| **Anima** (CircleStone Labs, base released 2026; 2.49M downloads) | ≈ 2B DiT derived from Cosmos-Predict2-2B; Qwen3-0.6B text encoder; Qwen-Image VAE; tags and natural language. Turbo variant: 8–12 steps. | Text-to-image only on the card; no inpaint or edit pipeline documented. Community controls: `Anima-LLLite-Regional-Controlnet` (Apache-2.0) and `Anima-ControlNet-VACE-Canny` (CircleStone NC). | Probably the best current anime prior (the newest training data, cutoff Sep 2025), but the editing tools are immature. Best suited to a **different character**, or to making the sheet from tags plus a LoRA. | **CircleStone Labs Non-Commercial License + NVIDIA Open Model License.** Outputs may be used commercially. | Not stated (2B, so probably under 12 GB; **unverified**) | Young (2026); LoRA training documented (rank 32, LR ≈ 2e-5, LLM adapter frozen) |
+| **Neta Lumina / NetaYume Lumina** (2025) | Lumina-Image-2.0, 2.6B | Text-to-image; limited control ecosystem | As Anima | Apache-2.0 | ≈ 10–14 GB (**unverified**) | Moderate |
+| **Illustrious-Lumina v0.03** (OnomaAI, Apr 2025) | Lumina-2 based, 2B | Early preview | — | Apache-2.0 | — | Preview only; not recommended |
+
+#### Instruction editors (re-admitted or new under D26), with anime add-ons
+
+| Model | Edit mode | Anime fit (evidence) | Multi-reference | Licence | VRAM / speed | Maturity |
+|---|---|---|---|---|---|---|
+| **Qwen-Image-Edit-2511** (still the primary) | Instruction edit with 1–3 images; keypoint and edge maps as extra images | No official anime evaluation. Anime LoRAs: `Qwen-Image-Edit-2511-Anime` (Apache-2.0) and `Qwen-Image-Edit-2509-Photo-to-Anime` (MIT). These are *style-conversion* LoRAs that turn photos into anime. They do not help keep an anime identity, and could restyle the character, so use them only if the edit drifts toward realism. | 1–3 images; the Multiple-Angles LoRA re-renders the same character from a chosen azimuth, elevation and zoom (§3.5) | Apache-2.0 | §3.1 | Mature |
+| **Qwen-Image-2.1** (Sep 2026; **re-admitted**) | Unified generation and editing; masks; **native RGBA** | No anime claim (the card shows portraits, typography and products) | **Up to 10 reference images**; identity "preserved for people and products" (card) | Qwen Research Licence (non-commercial) | 7B, BF16, 40 steps; no timing given | diffusers |
+| **FLUX.2 [dev]** (Nov 2025; **re-admitted**) | Text-to-image plus single- and multi-reference editing "with no need for finetuning" for character references | No anime evidence | Multi-reference (no maximum stated on the card) | FLUX Non-Commercial Licence. The card's "outputs for commercial purposes" line contradicts its licence section: read the full text if plans change. | 32B; 4-bit fits an RTX 4090 (card) | Mature |
+| **FLUX.1 Kontext [dev]** (May 2025; **re-admitted**) | Instruction edit, single image | Community anime LoRAs exist, e.g. "Anime-Image-Purifier" (Apache-2.0) and a grey-to-colour anime LoRA (licence untagged). All qualitative. | 1 | FLUX.1 [dev] Non-Commercial | 12B; ≈ 24 GB | Mature |
+| **FLUX.2 klein 9B** (Jan 2026; **re-admitted**) | Small distilled editor | No anime evidence | yes | FLUX Non-Commercial | 9B | diffusers |
+| **Ideogram 4.6 dev** (new, Dec 2026) | Unified text-to-image and edit: "changes what you ask for and keeps the rest"; 12 steps, no CFG | No anime claim. The card claims "subject, style, and character consistency" from reference images (mascot demo). | "One or more" images within a 20,480 reference-token budget | Ideogram 4.6 Non-Commercial; commercial use allowed under US$1M annual revenue. Offering it as a hosted service needs a separate agreement. Code Apache-2.0. | 9.3B; fp8 or nf4 fits 24 GB | Brand new; ComfyUI and GGUF builds already exist |
+| **FireRed-Image-Edit-1.1** | As in §3.1 | Photos and portraits only | As Qwen | Apache-2.0 | §3.1 | §3.1 |
+| **MiniMax-H3-Image** (Nov 2026) | Unified text-to-image and edit, 6 steps, up to 16 references | Illustration styles shown; no anime claim | up to 16 | MiniMax-H3-Image Community Licence: **excludes the EU, UK, South Korea and USA, including use or display of outputs** | 33.1B DiT plus a 66.7 GB text encoder; listed for H200-class GPUs | New; prompt enhancement via a hosted MiniMax API |
+| **HunyuanImage-3.0-Instruct** | Instruction edit | — | — | Tencent Hunyuan Community: excludes the EU, UK and South Korea | very large (MoE, 80B class; **unverified**) | — |
+
+**Recommendation for the preview.**
+- **Keep Qwen-Image-Edit-2511 as the editor.** Instruction following is what turns "older" and "more muscular" into a picture, and the anime SDXL models cannot do that from one sentence.
+- **Add the anime refine pass** (NoobAI-XL or Illustrious-XL with line-art ControlNet, low denoise, WD tags). Measure whether it improves the line and colour metrics without changing the identity (DINOv2 and CCIP, §6).
+- **A/B arms:** Qwen-Image-2.1 (multi-reference, RGBA), Ideogram 4.6 dev, and FLUX.2 [dev].
+- **Different character:** NoobAI or Anima text-to-image with an OpenPose ControlNet from the original pose. This beats an instruction editor on style.
+
+Licence note: a character LoRA trained on NoobAI-XL is a FAIPL derivative. That is fine for private use. If Thunkin were ever offered to others over a network, the LoRA and its "source" would have to be offered too.
+
+### 3.5 Character sheets (L2) and multi-reference video models
+
+**Making the sheet from one approved image.** Every route below is generated, so the user must approve the sheet (§7).
+
+| Route | How | Evidence | Licence |
+|---|---|---|---|
+| **Qwen-Image-Edit-2511 + Multiple-Angles LoRA** (fal, Jan 2026) | One call per view, with azimuth, elevation and zoom as parameters; the approved keyframe is input 1. ComfyUI ships a template for it. Expressions: plain instruction edits ("same character, angry, mouth open"), with the keyframe as reference. | Popular (114k downloads); no anime-specific evaluation found | Apache-2.0 (LoRA and base) |
+| **"Character Turnaround Sheet" LoRA** for Qwen-Edit 2511/2509 (Civitai) | Turns one 600×1080 input into a 2600–3000×1080 sheet in one image | Its author notes that on 2511 "the output characters are always narrower than they should be": bad for a "more muscular" edit | Civitai listing; licence **not checked** |
+| **Index-AniSora V3.2, character 3D / 360°** (Sep 2025) | Image-to-video orbit from a front-facing illustration; pick frames as sheet views | The only **anime-trained** multi-view route. Shown in demos; quality on *edited* designs untested. Expressions not covered. | Apache-2.0 (V3 per README) |
+| **Qwen-Image-2.1 / FLUX.2 [dev] / Ideogram 4.6 dev** multi-reference | Generate each view or expression with the approved keyframe (and earlier views) as references | No anime evidence | NC / NC / NC under $1M |
+| 3D-reconstruction routes (CharacterGen, StdGEN, RCM) | Single image to a 3D anime mesh in A-pose, then render views | Canonical A-pose output and no expressions; RCM code "to be released" | various; not pursued |
+
+Sheet contents, proposed: front, ¾ left, side left, ¾ right, back, plus one close-up face; expressions neutral, smile, angry or shout, and mouth open (dialogue). Run each through the anime refine pass. Total ≈ 10 images.
+
+**Which video models take more than one reference image, and how:**
+
+| Model | References | How they are passed | Motion from our original? | Licence |
+|---|---|---|---|---|
+| **Wan2.1-VACE-14B / Wan2.2-VACE-Fun** | Several (`--src_ref_images` takes a list; no maximum documented) | Reference images go in front of the latent sequence, combined with `src_video` (control) and `src_mask` | **Yes** (pose, layout, scribble, mask) | Apache-2.0 |
+| **SCAIL-2** | 1 officially; "zero-shot multi-reference … not optimized", quality may drop (README) | Extra reference latents in context | **Yes** (pose-driven or end-to-end) | Apache-2.0 / MIT |
+| **Phantom-Wan 1.3B/14B** | Up to 4 | Subject-to-video from references plus text | **No** control video (combining it with VACE is community practice, **unverified**) | Apache-2.0 |
+| **MV-S2V** (SIGGRAPH 2026, Wan2.1-14B) | Several views of one subject | Subject-to-video | No | Licence not tagged on HF (**unverified**) |
+| **LTX-2.5 "Ingredients" IC-LoRA** | One **composite sheet image** (characters, props, location), looped as a static video; clips of at least 121 frames | IC-LoRA | Only with another IC-LoRA (stacking **unverified**) | LTX-2.x Community (free under $10M) |
+| **HY-OmniWeaving** (Apr 2026) | 1–4 images (compositional), plus "text-image-video-to-video" editing | MLLM + MMDiT | **Yes** (source video edited) | Tencent HY Community: **EU, UK and South Korea excluded, outputs included** |
+| **Wan2.2-Animate-14B**, **Wan-Animate-2**, **SCAIL (v1)**, **One-to-All** | 1 | — | yes | Apache-2.0 / MIT |
+
+So L2 reaches the video step in two ways:
+1. directly, in VACE (and experimentally in SCAIL-2, Phantom, OmniWeaving, LTX Ingredients);
+2. indirectly, by picking per shot the sheet view whose orientation best matches the shot's first frame, and using it as the single reference for Animate or SCAIL-2. This choice runs locally on CPU, by DINOv2 or CCIP similarity of each view to the original first-frame crop.
+
+### 3.6 Character LoRA training on the sheet (L3)
+
+| Target | Images | Steps (community defaults) | Time and cost on an H100 (`eu`, $5.96/h) | Per edit practical? | Sources |
+|---|---|---|---|---|---|
+| **NoobAI / Illustrious SDXL LoRA** (refine pass and sheet) | 10–20 sheet images (5–100+ is the community range) | ≈ 500–1500 | ≈ 6–15 min including load, so ≈ $0.6–1.5 (**unverified** estimate; no H100 timing published) | Borderline yes: minutes, if the sheet is approved first | kohya or ai-toolkit community guides |
+| **Qwen-Image(-Edit) LoRA** | 10–30 | ≈ 1000 | ≈ 20–40 min (**unverified**). Price proxy: fal's Qwen-Image trainer at $0.002 per step is ≈ $2 per 1000 steps. | No, as a per-edit step | fal trainer pricing |
+| **Wan2.1-T2V-14B LoRA** (usable by VACE, and by SCAIL or SCAIL-2 since both are Wan2.1-based; compatibility **unverified**) | 10–30 images, image-only is supported (musubi-tuner and ai-toolkit) | 500–2000 (the ai-toolkit example uses 2000; "500–4000 is a good range") | Civitai: "~1–3 min per 100 steps", so 2000 steps take 20–60 min (GPU unstated). At 500 steps on an H100: ≈ 8–20 min plus 3–5 min load, so **≈ $0.8–2.5**. 1000+ steps: ≈ $2–6. | No for per-preview; **yes once per character design** if shots reuse it | Civitai orchestration docs; ai-toolkit example config; musubi-tuner guidance (12 GB+ for image-only training) |
+| **Wan2.2-Animate-14B** | — | — | — | **No**: the README says "we do not recommend using LoRA models trained on Wan2.2" for Animate | Wan2.2 README |
+| **Wan-Animate-2** | — | — | — | LoRA support not documented | HF card |
+| **Anima** | 10–30 | rank 32, LR ≈ 2e-5, LLM adapter frozen (card) | small model, so probably minutes (**unverified**) | yes (NC licence) | Anima card |
+
+Conclusion:
+- L3 is **not** a per-edit "minutes" step for the 14B video models. It is a once-per-character-design cost of ≈ $1–3 and ≈ 10–35 min, cacheable by the sheet hash in WP-10.
+- An SDXL LoRA for the refine pass is close to the minutes target.
+- Recommend L3 only if L2 fails the identity stop/go (§6). Train it as a separate job with its own cap, and show the time estimate in the UI.
+
+### 3.7 Anime video evidence: demonstrated vs. claimed
+
+| Model or method | What is shown | Status |
+|---|---|---|
+| **Index-AniSora V2/V3.x** (Bilibili; Apache-2.0) | Anime image-to-video, arbitrary-frame guidance and 360° character rotation; a benchmark of 948 anime clips; more than 10M training clips (IJCAI'25) | **Demonstrated** for keyframe-driven anime I2V. Pose, line-art and style-transfer guidance: demos only, release status unclear. **AnyMask** (spatial and temporal masks) weights were released on 2025-10-31 with no write-up. |
+| **SCAIL (v1)**, Dec 2025 | Training data includes 2D and 3D animation, MMD and Live2D. The appendix shows "thin-limb anime characters" and anime-as-driver ("reverse driving"). Studio-Bench includes 2D animated characters. | **Demonstrated in the authors' figures**; no third-party anime test found |
+| **SCAIL-2**, Jun 2026 | SOTA claims on general animation; the README's multi-reference example prompt is an anime character | **Claimed** |
+| **One-to-All Animation** (Apache-2.0) | Built a 1,000-image cartoon and anime set and reports PSNR, SSIM, FID and FVD on "Cartoon". The reference is the cartoon; the driver is human video. | **Demonstrated (author metrics)** for anime *references*; anime *drivers* untested |
+| **Wan2.2-Animate-14B** | No anime in the paper. Community: proportion mismatch is "a common issue"; workarounds are Kijai's OneToAll pose-scaling node and a "human_video → SCAIL → WanAnimate" hybrid. | Anime driver **not demonstrated** |
+| **Wan-Animate-2** | Results include "cartoon characters, robots, and animals"; synthetic training data includes "anthropomorphic cartoon animals" | Cartoon references **shown**; anime drivers **not** |
+| **VACE** | A community blog says pose-plus-reference works on "anime, stylized and 3D characters" | **Claimed**, one blog |
+| **Wan anime and flat-colour LoRAs** | `wan-flat-color-v2` (Apache-2.0, Wan2.1-T2V-14B; triggers "flat color, no lineart"). A Reddit comment says line-art animation "needs the full unquantized model". | Qualitative or anecdotal |
+| **LTX-2.5** | Ingredients examples are 3D, Pixar-like and live-action. The Colorization IC-LoRA is greyscale-to-colour driven by *text*, not a reference: **not** a line-art colouriser. | No anime evidence |
+| **Loxi-Edit** | Claims anime references for character replacement | **Claimed** |
+| **HY-OmniWeaving** | Video editing (style transfer, object replacement); no anime | Not anime-tested; territory-excluded |
+| **Re-admitted anime methods (D26):** BasicPBC (S-Lab NC), MangaNinja (CC BY-NC), AniDoc (needs CoTracker2, CC BY-NC) | Line-art colourisation from a coloured reference. BasicPBC works on segments (exact flat fills, keyframe-based); MangaNinja is per image; AniDoc works in 14-frame windows. | Demonstrated on the authors' anime data. Useful **only for recolour edits**, where the original line art stays valid. |
+| **LVCD** | Line-art video colourisation | Still excluded: the code has no licence at all (all rights reserved), which is not "non-commercial" |
+| **Diffutoon-2** (Nov 2026), **AnimeAdapter** (May 2026) | Real-to-toon shading; an SD anime appearance adapter | No code released yet |
+
+**Bottom line:** no open model has published a result of *regenerating a changed design in existing anime footage while following the original motion*. SCAIL (v1) has the most relevant evidence; AniSora has the strongest anime prior but no motion-transfer input. Everything for our exact task must be measured (§6).
+
+### 3.8 Text descriptions and a booru tagger
+
+**Role of the text prompt when a reference image is given:**
+
+| Model | Role of the text |
+|---|---|
+| Wan2.2-Animate-14B | **Essentially none.** The config hard-codes the prompt "视频中的人在做动作" ("the person in the video is doing an action"), and the inference commands take no prompt. Identity comes only from the reference image and face crops. |
+| Wan-Animate-2 | **Required.** An LLM-written caption of the reference's *appearance and background* (not actions). The reference and latent branches have separate cross-attention prompts, and viewpoint is controlled by text. A wrong caption may fight the image (**unverified**). |
+| SCAIL-2 | **Significant.** The prompt should describe the output video. The model is trained on long, detailed prompts, and short or empty prompts "usually give weaker results". |
+| VACE | **Significant.** Text is the main semantic signal; the references give appearance and the control video gives layout. |
+| LTX Ingredients | The prompt names the elements on the sheet. |
+| Qwen-Edit and other editors | The instruction *is* the edit. |
+| NoobAI / Illustrious / Anima | Booru tags: the native prompt format. |
+
+**WD tagger on CPU: yes, it is sensible.**
+- It runs once per edit, on the approved keyframe or the original crop. Speed does not matter.
+- Its tags are the native vocabulary of the anime refine models, and they give a factual, image-derived caption skeleton (hair colour, eye colour, clothing items) for Wan-Animate-2, SCAIL-2 and VACE. That supports D26's "identity from images": the text is *derived from* the approved image rather than typed.
+
+Candidates:
+- **WD EVA02-Large v3**: 315M parameters, ONNX, Apache-2.0. The most accurate of the WD v3 family.
+- **WD SwinV2 v3**: 98M parameters, Apache-2.0. Faster.
+- **PixAI tagger v0.9**: Apache-2.0.
+- Camie tagger v2 is GPL-3.0: avoid, to keep the code base free of copyleft.
+
+CPU speed on the Ryzen 7 7700X: no published v3 CPU benchmark was found. From model size, expect ≈ 1–3 s per image for EVA02-L at 448 px and ≈ 0.2–0.5 s for SwinV2 with onnxruntime (**unverified estimate**).
+
+**Caption template**, local: `"{1girl/1boy}, {hair}, {eyes}, {outfit tags}, {edit tags}; anime style, flat cel shading, clean line art"`, converted to a sentence for the video models. A small local VLM (Qwen3-VL-2B or 4B Instruct, Apache-2.0) can write the natural-language caption on CPU instead (tens of seconds, **unverified**). The tags must exclude content that the prompt guard (D21) refuses.
+
 ---
 
 ## 4. Comparison table (short form)
 
-| Candidate | Stage | Code licence | Weights licence | Shippable later? | VRAM | Speed (est.) | Animation fit | Conditioning we can supply |
-|---|---|---|---|---|---|---|---|---|
-| Qwen-Image-Edit-2511 | preview | Apache-2.0 | Apache-2.0 | yes | ~57 GB bf16 / ~30 GB fp8 | s–tens of s per image | unproven, LoRAs exist | crop, keypoint map, line art (as images) |
-| FireRed-Image-Edit-1.1 | preview | Apache-2.0 | Apache-2.0 | yes | ~30 GB (vendor) | ~4.5 s (vendor) | unproven | same |
-| FLUX.3 image klein | preview | — (gated) | FLUX Kommunity (<$5M) | conditional | ≥8 GB | ~7 s on RTX 5090 | unproven | crop, multi-ref, boxes |
-| FLUX.2 klein 4B | preview | Apache-2.0 | Apache-2.0 | yes | small | fast | unproven | crop, refs |
-| HiDream-O1-Image | preview | MIT | MIT | yes | 8B | unverified | unproven | crop, skeleton, layout |
-| Anime SDXL + ControlNet | preview (inpaint) | various | OpenRAIL / FAIPL | check per model | ~12 GB | fast | strong | line art, pose, mask |
-| Qwen-Image-2.1 | preview | — | Qwen Research (NC) | **no** | 7B | — | unproven | crop, masks, RGBA |
-| Wan2.2-Animate-14B | propagation | Apache-2.0 | Apache-2.0 (detector AGPL: replace) | yes | ~41 GB+ | ~1.5–2 min / 77 fr on H100 | unproven, human-trained | ref, skeleton, face crops |
-| Wan-Animate-2 14B | propagation | Apache-2.0 | Apache-2.0 | yes | unverified on 1 GPU | 10-step distilled | unproven | ref, original crop video |
-| Wan VACE 14B / VACE-Fun A14B | propagation | Apache-2.0 | Apache-2.0 | yes | ~41–64 GB | ~1.5–3 min / 81 fr | general | ref, pinned keyframe, pose, mask, scribble, gray |
-| AniSora V3.x | propagation (base) | Apache-2.0 | Apache-2.0 | yes | 14B | fast (8 steps) | **strong (anime-trained)** | keyframes only (released) |
-| ToonComposer | propagation (hybrid) | MIT | MIT | yes | ~57 GB | unverified | cartoon-specific | colour keyframe, sketches |
-| LTX-2.3/2.5 + IC-LoRA | propagation | Apache-2.0 / LTX-2 CL | LTX-2.x CL (<$10M) | conditional | 22B, quantisable | fast | general | keyframe, pose/depth/canny, alpha |
-| JoyAI-Video-Edit 1.1 | propagation | Apache-2.0 | Apache-2.0 | yes | ~28 GB at 480p | real-time class | unknown | crop video, ref, prompt |
-| Loxi-Edit | propagation | Apache-2.0 | Apache-2.0 | yes | 1.3B | real-time (4 GPUs) | claimed | crop video, ref |
-| EbSynth (ReEzSynth) | propagation (recolour) | MIT | — | yes | small | fast | good for recolour only | keyframe, original crops |
+"Allowed (D26)" means admissible under D26: non-commercial and revenue-capped licences are allowed; territory-excluded ones are kept in consideration but not by default.
+
+| Candidate | Stage | Code licence | Weights licence | Allowed (D26)? | VRAM | Speed (est.) | Anime fit | Identity levels it can use | Conditioning we can supply |
+|---|---|---|---|---|---|---|---|---|---|
+| Qwen-Image-Edit-2511 | preview, sheet | Apache-2.0 | Apache-2.0 | yes | ~57 GB bf16 / ~30 GB fp8 | s to tens of s per image | unproven; anime LoRAs are style converters | L1 (1–3 images), L3 | crop, keypoint map, line art (as images) |
+| NoobAI-XL / Illustrious-XL + line-art ControlNet | refine pass, sheet, "different character" | various | FAIPL-1.0-SD / OpenRAIL-M | yes | ~8–12 GB | seconds | **strong (anime-native)** | IP-Adapter (L1), L3 (fast SDXL LoRA) | line art, pose, mask, booru tags |
+| Anima | sheet, "different character" | — | CircleStone NC + NVIDIA OML | yes (NC) | 2B | fast (Turbo 8–12 steps) | strong (newest anime prior) | L3 | tags, LLLite control |
+| Qwen-Image-2.1 | preview A/B, sheet | — | Qwen Research (NC) | yes (NC) | 7B | 40 steps | unproven | L1, **L2 (≤ 10 refs)** | crop, masks, RGBA |
+| FLUX.2 [dev] | preview A/B, sheet | — | FLUX NC | yes (NC) | 32B | — | unproven | L1, L2 | crop, multi-ref |
+| Ideogram 4.6 dev | preview A/B, sheet | Apache-2.0 | Ideogram NC (< $1M) | yes | 9.3B; 24 GB in fp8 | 12 steps, no CFG | unproven | L1, L2 | crop, multi-ref |
+| FireRed-Image-Edit-1.1 | preview A/B | Apache-2.0 | Apache-2.0 | yes | ~30 GB (vendor) | ~4.5 s (vendor) | unproven | L1 | as Qwen |
+| FLUX.3 image klein | preview | — (gated) | FLUX Kommunity (< $5M) | yes | ≥ 8 GB | ~7 s on RTX 5090 | unproven | L1, L2 | crop, multi-ref, boxes |
+| MiniMax-H3-Image | preview | — | MiniMax H3 (excludes EU/UK/KR/**US**) | territory: no | 33B + 67 GB encoder | 6 steps | unproven | L2 (≤ 16 refs) | — |
+| **SCAIL-2** | propagation (**primary**) | Apache-2.0 | MIT | yes | 14B; unverified | ~$0.58–1.37 per 5 s (unverified) | best evidence (v1 paper) | L1; L2 experimental | ref, crop video or pose |
+| Wan2.2-Animate-14B | propagation A/B | Apache-2.0 | Apache-2.0 (detector AGPL: replace) | yes | ~41 GB+ | ~1.5–2 min / 77 frames on H100 | unproven; human-trained | L1 only | ref, skeleton, face crops |
+| Wan-Animate-2 14B | propagation A/B | Apache-2.0 | Apache-2.0 | yes | unverified on 1 GPU | 10-step distilled | cartoon refs shown | L1 | ref, original crop video, caption |
+| Wan VACE 14B / VACE-Fun A14B | propagation (**fallback**) | Apache-2.0 | Apache-2.0 | yes | ~41–64 GB | ~1.5–3 min / 81 frames | general; anime claimed by one blog | **L1, L2, L3** | refs, pinned keyframe, pose, mask, scribble, gray |
+| One-to-All 14B | propagation (watch) | Apache-2.0 | Apache-2.0 | yes | 14B | unverified | cartoon refs measured | L1 | ref, pose |
+| AniSora V3.x / AnyMask | sheet (360°), base | Apache-2.0 | Apache-2.0 | yes | 14B | fast (8 steps) | **strong (anime-trained)** | L1 | keyframes, masks |
+| ToonComposer | propagation (hybrid) | MIT | MIT | yes | ~57 GB | unverified | cartoon-specific | L1 | colour keyframe, sketches |
+| LTX-2.5 + IC-LoRAs (Ingredients) | propagation (watch) | Apache-2.0 / LTX-2 CL | LTX-2.x CL (< $10M) | yes | 22B, quantisable | fast | none shown | **L2 as one composite sheet** | keyframe, sheet, pose/depth/canny, alpha |
+| HY-OmniWeaving | propagation | — | Tencent HY (excludes EU/UK/KR, outputs too) | territory: no | multi-GPU example | — | none shown | L2 (1–4 refs) | source video, refs, text |
+| JoyAI-Video-Edit 1.1 | propagation (watch) | Apache-2.0 | Apache-2.0 | yes | ~28 GB at 480p | real-time class | unknown | L1 | crop video, ref, prompt |
+| Loxi-Edit | propagation (watch) | Apache-2.0 | Apache-2.0 | yes | 1.3B | real-time (4 GPUs) | claimed | L1 | crop video, ref |
+| BasicPBC | recolour only | S-Lab (NC) | S-Lab (NC) | yes (NC) | GPU; 2K may OOM at 16 GB | fast (**unverified**) | anime-native | keyframe colours | original line art + keyframe |
+| EbSynth (ReEzSynth) | recolour fallback | MIT | — | yes | small | fast | good for recolour only | keyframe | keyframe, original crops |
+| WD EVA02-L / SwinV2 tagger v3 | caption (local CPU) | Apache-2.0 | Apache-2.0 | yes | CPU | ~0.2–3 s per image (unverified) | anime-native | — | — |
 
 ---
 
-## 5. Excluded (with reasons)
+## 5. Excluded and re-admitted (updated for D26)
+
+**Re-admitted by D26** (non-commercial or revenue-capped; licence recorded so a change of plans can be checked):
+
+| Model | Licence | Where it now fits |
+|---|---|---|
+| Qwen-Image-2.1 | Qwen Research Licence (NC) | preview and sheet A/B (multi-reference, RGBA) |
+| FLUX.1 Kontext [dev], FLUX.2 [dev], FLUX.2 klein 9B | FLUX NC | preview and sheet A/B |
+| Ideogram 4.6 dev (new) | Ideogram 4.6 NC; commercial under $1M; no hosted service | preview and sheet A/B |
+| Anima | CircleStone NC + NVIDIA Open Model Licence | sheet, "different character" |
+| NoobAI-XL and its ControlNets | FAIPL-1.0-SD (copyleft for derivatives) | refine pass |
+| LTX-2.x | LTX-2.x Community (< $10M) | watch list |
+| MangaNinja | CC BY-NC 4.0 (code) | recolour experiments |
+| BasicPBC | S-Lab License 1.0 (NC) | recolour path |
+| AniDoc | Apache code / MIT weights; needs CoTracker2 (CC BY-NC) and SVD (Stability Community, < $1M) | recolour experiments |
+| FRESCO, Rerender-A-Video | S-Lab (NC) | still not recommended (SD1.5 era, superseded) |
+| InfiniteYou | CC BY-NC 4.0 | still not useful (photoreal faces) |
+| CoTracker / CoTracker3 | CC BY-NC | allowed under D26, but D15's decision for WP-09 stands |
+
+**Kept in consideration but not benchmarked by default (territory):**
+
+| Model | Licence clause | Trade-off of hosting outside the EU |
+|---|---|---|
+| HY-OmniWeaving, HunyuanVideo 1.5, HunyuanCustom, HunyuanImage 3 | Tencent (HY / Hunyuan) Community: "does not apply in the European Union, United Kingdom and South Korea". §5(c) also bars use or *display* of "Output or results" outside the Territory. | Moving the GPU step to a non-EU Modal region does not help if the lead (or any user) views or uses the output in the EU, UK or South Korea. If the lead is outside those territories: we lose D24's EU data residency for that step (client-side encryption still protects anything stored), and the licence notice and use-policy terms must be followed. No anime evidence, so not "clearly better" today. |
+| MiniMax-H3 (video), MiniMax-H3-Image | Excludes the EU, UK, South Korea **and the USA**; bars use or display of outputs outside the territory; bars using outputs to improve other models | Modal is a US company and its non-EU regions include the US, so a compliant host would also need a non-US region (and possibly a non-US provider). An L3 LoRA trained on an H3-made sheet would breach the "improve other models" clause. Too large (33B plus a 67 GB encoder) and depends on a hosted enhancer. Not recommended. |
+
+**Still excluded:**
 
 | Model | Reason |
 |---|---|
-| **HunyuanVideo 1.5** and other Tencent Hunyuan-licensed models (HunyuanCustom, HunyuanImage 3) | Licence "does not apply in the European Union, United Kingdom and South Korea". Our compute is pinned to the EU (D24). |
-| **MiniMax-H3**, **MiniMax-H3-Image**, H3 Fun ControlNet | Licence excludes the EU, UK, South Korea **and USA**; also needs a Qwen3-VL-32B encoder plus a hosted "Context-IR" step |
-| **Qwen-Image-2.1** (and its Fun ControlNet) | Qwen Research Licence, non-commercial: evaluated, not shippable |
-| **FLUX.1 Kontext [dev], FLUX.2 [dev], FLUX.2 klein 9B** | FLUX non-commercial licence: evaluated, not shippable |
-| **MangaNinja** | Code CC BY-NC 4.0 (an HF mirror says Apache-2.0: conflicting, so treated as NC) |
-| **BasicPBC** (paint-bucket colorisation), **FRESCO**, **Rerender-A-Video** | S-Lab licence, non-commercial |
-| **AniDoc** | Depends on CoTracker2 (CC BY-NC) and SVD; 14-frame windows |
-| **InfiniteYou** | CC BY-NC 4.0 (and photoreal faces) |
-| **LVCD** | No code licence; SVD base; needs new-design line art |
-| **ToonCrafter** | 16 frames at 512×320, weights licence unclear, superseded |
-| **Animate Anyone family, StableAnimator, MimicMotion, Champ** | Trained for realistic humans and superseded by Wan-Animate (licences not checked in depth) |
-| **Kiwi-Edit** | Weights carry no licence tag on HF (**unverified**); revisit if clarified |
-| **CoTracker / CoTracker3** for any preprocessing | CC BY-NC (already excluded in D15) |
-| **YOLOv10** (Wan-Animate's bundled detector) | AGPL-3.0: replace with our own mask bbox |
+| LVCD | No licence file at all (all rights reserved), which is not a non-commercial grant; SVD base; needs new-design line art |
+| ToonCrafter | 16 frames at 512×320; weights licence unclear; superseded |
+| Animate Anyone family, StableAnimator, MimicMotion, Champ | Realistic humans; superseded by Wan-Animate and SCAIL |
+| Kiwi-Edit | No licence tag on the weights (**unverified**) |
+| YOLOv10 (Wan-Animate's bundled detector) | AGPL-3.0: replace with our own mask bbox (copyleft in our code path, not a licence-class issue) |
+| Camie tagger v2 | GPL-3.0; WD v3 and PixAI taggers are Apache-2.0 |
+| Diffutoon-2, AnimeAdapter | No code or weights released |
 
 ---
 
-## 6. Benchmark plan for WP-11's first checkpoint
+## 6. Benchmark plan for WP-11's first checkpoint (anime, three identity levels)
 
-Goal: choose between Qwen-Edit-2511 and FireRed-1.1 for the preview, and between Wan2.2-Animate-14B, Wan-Animate-2 and VACE for propagation, before building checkpoint B in full. This is a spike: a throw-away Modal task per candidate behind the existing `RemoteJob` interface, H100, one job per shot.
+Goal: choose (a) the preview stack (Qwen-Edit-2511 with or without the anime refine pass; A/B against Qwen-Image-2.1, Ideogram 4.6 dev and FLUX.2 [dev]), (b) the propagation model (SCAIL-2 pose-driven, SCAIL-2 end-to-end, Wan2.2-Animate-14B, VACE), and (c) **how far up L1 → L2 → L3 v1 must go**. This is a spike: a throw-away Modal task per candidate behind `RemoteJob`, H100, one job per shot.
 
-### Clips
+### Clips (all anime, per D26)
 
 | ID | Clip | Why |
 |---|---|---|
-| S1 | F10 (walk, control points) upscaled ×3 (figure crop ≈ 300–500 px) | exact motion ground truth; no face, so motion only |
-| S2 | F03 (occlusion) | partial visibility, re-emergence |
-| R1 | Lead's real clip: **dialogue close-up**, 2D cel, 3–5 s | faces, mouth shapes, held drawings |
-| R2 | Lead's real clip: **full-body walk or run**, 2D cel, 5–10 s | limb motion, on twos/threes, smears |
-| R3 | Lead's real clip: **stylised 3D CG**, 3–5 s | shading, perspective |
-| R4 (optional) | Fast action with squash-and-stretch | worst case for skeletons |
+| S1 | F10 (walk, control points) upscaled ×3, re-rendered with flat cel colours and black outlines | exact motion ground truth |
+| S2 | F03 (occlusion) | partial visibility |
+| A1 | Lead's clip: **2D anime dialogue close-up**, 3–5 s | face identity, mouth shapes, held drawings, hair highlights |
+| A2 | Lead's clip: **2D anime full-body action** (walk, run or fight), on twos or threes, 5–10 s | limb motion, smears, anime proportions (pose detectors) |
+| A3 | Lead's clip: **3D CG anime-style (cel-shaded)**, 3–5 s | the D26 upper bound; perspective, rotation that shows unseen sides (where L2 should help) |
+| A4 | Lead's clip: **2D anime with a turn** (the character turns from ¾ to profile or back) | the strongest L2 test: angles not in the keyframe |
+| A5 (optional) | Fast action with squash-and-stretch | worst case |
 
-Real clips stay local and are listed only by SHA256, as EVALUATION §5 requires.
+Real clips stay local and are listed only by SHA256 (EVALUATION §5). Only crops, masks, skeleton, references and prompts leave the machine.
 
 ### Edits
 
-1. "age this character by 30 years" (identity plus face; the acceptance edit)
-2. "make this character more muscular" (silhouette change; the acceptance edit)
-3. "change her/his outfit to a red coat" (recolour plus a partial shape change; tests line and colour fidelity)
-4. "replace him/her with a small robot" (species and silhouette change; stress test; motion is judged by trajectory only)
+1. "age this character by 30 years"
+2. "make this character more muscular"
+3. "change the outfit to a red coat" (recolour plus a partial shape change; also run through BasicPBC as the recolour baseline)
+4. "replace with a different character: a small robot" (motion by trajectory only)
 
-Matrix: 4 edits × (S1 + R1 + R2 + R3) × 3 propagation candidates = 48 runs. At ≈ $0.5 each that is ≈ $25, plus previews ≈ $5. Seeds are fixed and every run is cached by WP-10 hashes.
+### Matrix (staged to keep the cost down)
+
+- **Stage 1, preview (≈ $5):** 4 edits × A1–A4 × 4 editors, with and without the refine pass. Choose the preview stack. Approve one keyframe per edit and clip.
+- **Stage 2, L1 propagation (≈ $40):** 4 edits × (S1 + A1–A4) × 4 propagation arms (SCAIL-2 pose, SCAIL-2 end-to-end, Animate-14B, VACE) = 80 runs at ≈ $0.5 each.
+- **Stage 3, L2 (≈ $15):** for the best two arms only, on A1, A3 and A4, edits 1–3. Generate the sheet (≈ $0.5–1 per edit and clip) and re-run: VACE with the sheet as multiple references; SCAIL-2 with experimental multi-reference *and* with best-view selection; Animate with best-view selection.
+- **Stage 4, L3 (≈ $10):** only if Stage 3 fails the identity gate. Train one Wan2.1-14B LoRA (500 steps) and one NoobAI LoRA per design, for 2 designs; re-run VACE (and SCAIL-2 if its LoRA loading works) on A1, A3 and A4.
+- Total ≈ $70 (estimate). Seeds fixed; every run cached by WP-10 hashes.
 
 ### Automatic measures (per run)
 
-- **Motion fidelity**:
-  - Re-track the WP-09 skeleton on the output layer, seeded from the original seeds. Report px error per joint, normalised by character height. For edits 1–3 only.
-  - Centroid and bbox trajectory error and the correlation of per-frame motion with the original (all edits).
-  - Silhouette IoU with the original mask for edit 3 (should stay high), and a "foot contact" check where visible.
-- **Temporal stability**: mean frame-to-frame change inside the character region, divided by the same value for the original (≈ 1.0 is ideal; > 1.3 means added flicker). Also *flat-region flicker*: per-colour-region mean ΔE frame to frame.
-- **Timing**: fraction of the source's held frames (on twos and threes) that are also held in the output (after dedupe and re-hold, should be 1.0); report it before that step too.
-- **Identity consistency**: DINOv2 (Apache-2.0) cosine similarity of each frame's crop to the approved reference. Report the median, the 5th percentile, and the slope over time (drift).
-- **Line and colour fidelity**:
-  - Palette ΔE: k-means palette of the output against the reference palette.
-  - Count of distinct colours in flat regions (posterisation loss).
-  - Line-width histogram of extracted outlines against the reference.
-  - Boundary F of the keyed matte against the original mask (edit 3).
-- **Untouched outside** `untouched_identity` = 1.0 (compositor invariant).
-- **Cost and time**: queue, cold start, run, $ per 5 s, from `logs/remote.json`.
+As in the first survey (motion fidelity, temporal stability, timing, line and colour fidelity, untouched outside, cost and time), plus:
+- **Anime identity:** CCIP (deepghs; an anime character-similarity model; `imgutils` code MIT, weights OpenRAIL) alongside DINOv2 (Apache-2.0). Score each output frame against the approved keyframe *and* the closest sheet view (L2/L3). Report the median, the 5th percentile and the slope over time.
+- **Angle-split identity:** report identity separately for frames whose orientation differs from the keyframe's by more than ≈ 45° (estimated from the WP-09 skeleton's shoulder and hip widths, or by nearest sheet view). This is where L2 and L3 must earn their cost.
+- **Pose-detector sanity:** fraction of frames where a ViTPose or DWPose detection on the *original* anime crops agrees with WP-09's points within 5% of character height (it decides whether pose-driven modes are viable; feeds O13).
+- **Palette exactness:** fraction of flat-region pixels within ΔE 2 of the reference palette, before and after local re-flattening.
+- **Caption sensitivity:** for SCAIL-2 and VACE on A1, the tag-templated caption against an empty prompt against a deliberately wrong hair colour, to measure how much text can override the image.
 
 ### Human rating
 
-The lead watches each output at full speed, side by side with the source, blind to which model made it, in random order. Rate 1–5 on:
-- (a) did the requested change happen;
-- (b) same character across the shot;
-- (c) moves like the original (timing, acting, lip sync);
-- (d) flicker, line wobble and colour stability;
-- (e) the overall EVALUATION §5 score.
-
-Also give one binary "would I keep this".
+As before (blind, random order, 1–5 on: change happened, same character, moves like the original, flicker and line stability, overall), plus one question: **(f) "Is this the same character as the approved sheet from every angle?"** (L2 and L3 runs).
 
 ### Stop/go
 
-- **Go** with a propagation candidate if, on R1–R3 for edits 1 and 2:
-  - median (c) ≥ 4 and median (b) ≥ 3 and median (a) ≥ 3 and median (d) ≥ 3;
-  - on S1, normalised joint error ≤ 5% of character height (≈ 2× WP-09's own error);
-  - ≤ $1.00 per 5 s shot and ≤ 15 min wall time.
-- **Pick** the candidate with the higher (c) score, then (b), then cost.
-- **Conditional go** if only edit 3 passes: ship recolour and outfit first, using the EbSynth or VACE strong-control path, and keep working on build and age.
-- **Stop and escalate** if no candidate reaches median (c) ≥ 3 on R1–R3. Next steps would then be: a per-style LoRA on Wan-Animate or AniSora (training is out of WP-11 scope), the watch-list models (JoyAI, Loxi-Edit, LTX-2.5), or restricting the product to edits that keep the silhouette.
-- **Preview go**: at least one of the 4 candidates is rated "usable" for ≥ 3 of the 4 edits on R1–R3, with line and colour metrics no worse than the reference re-encoded through the model's VAE.
+- **Preview go:** at least one of 4 candidates is "usable" for at least 3 of 4 edits on A1–A4, *and* the refine pass does not lower CCIP to the original by more than 0.05 while improving palette exactness. Otherwise ship without the refine pass.
+- **Propagation go at L1:** on A1–A3 for edits 1 and 2, median (c) ≥ 4, (b) ≥ 3, (a) ≥ 3 and (d) ≥ 3; S1 joint error ≤ 5% of height; ≤ $1.00 per 5 s and ≤ 15 min.
+- **Go to L2** if L1 passes motion but fails identity: median (b) < 4 on A3 or A4, *or* CCIP 5th percentile on off-angle frames is below the on-angle median by more than 0.10. **L2 is adopted** if it raises (b) and (f) by at least 1 point median on A3 and A4 for ≤ $1 extra per edit.
+- **Go to L3** only if L2 still fails (b) ≥ 4 on A3 and A4. **L3 is adopted** only if it lifts (b) by at least 1 point, costs ≤ $3 per design and trains in ≤ 20 min (otherwise it becomes an opt-in "high consistency" mode).
+- **Pick** the propagation arm with the highest (c), then (b), then cost. If SCAIL-2 end-to-end wins on edits 3 and 4 but pose-driven wins on edits 1 and 2, ship both modes, chosen by the intent parser (§2 control-strength rule).
+- **Conditional go:** if only edit 3 passes, ship recolour and outfit first (BasicPBC or VACE strong control).
+- **Stop and escalate** if no arm reaches median (c) ≥ 3 on A1–A3. Next steps: a per-style anime LoRA on the VACE base, the watch list (One-to-All, LTX Ingredients, JoyAI, Loxi-Edit), or, if the lead is outside the excluded territories, a single HY-OmniWeaving trial.
 
 ---
 
 ## 7. Open questions for the project lead
 
-1. **Future licence bar.** Apache and MIT cover the whole primary and fallback pipeline. Are revenue-capped licences acceptable as options: LTX-2.x (<$10M), FLUX Kommunity (<$5M), SVD Community (<$1M)? Or should they be treated as "evaluated, not shippable"?
-2. **Where you are based.** Tencent Hunyuan and MiniMax licences exclude the EU and UK. This survey assumes they are excluded, because compute is in the EU anyway.
-3. **GPU tier and job cap.** H100 is cheaper *per shot* than A100 for 14B video models (≈ 2.4× faster at ≈ 1.45× the price). Is H100 in the `eu` region acceptable? (Availability in the EU is **unverified**.) A 10 s shot on the base Animate model may reach ≈ $1–1.5 with retries. Is the $2 default cap kept?
-4. **Elbows and face points.** Should the WP-09 seed UX ask for elbows? Alternatively, we could run ViTPose locally or remotely on the original crops and merge it with WP-09.
-5. **Captioning.** Wan-Animate-2 expects an LLM-written appearance caption. Is a small local VLM acceptable (an extra download), or do we template the caption from the prompt? No hosted LLM, per D24.
-6. **Edits that change shape and occluders.** A larger character may now overlap occluders differently. Is re-layering with the old occluder masks acceptable for v1?
-7. **Real clips.** Can you supply R1–R3 (dialogue close-up, full-body walk, 3D CG) for the spike?
+Answered by D26 (2026-12-16): the licence bar (Q1), the GPU tier and cap (Q3, H100 and $2), occluders (Q6, re-layer with the original masks), and elbows and face points (Q4, deferred: O13).
+
+Still open:
+1. **Where are you (and any users) based?** The Tencent HY and MiniMax licences forbid *using or displaying outputs* in the EU and UK (MiniMax also the US), so hosting the step outside the EU does not help if you watch the result in the EU or UK. If you are inside those territories, those models stay excluded whatever their quality.
+2. **Captioning.** Is a templated caption from the WD tagger (local CPU, Apache-2.0) enough, or do you want a small local VLM caption as well (Qwen3-VL-2B or 4B, Apache-2.0, a few GB download, slower on CPU)? Both stay local; no hosted LLM (D24).
+3. **Sheet approval UX.** With L2, a generated sheet defines the character from every angle. Should the user approve the sheet (≈ 10 images) as well as the keyframe? This survey recommends yes: one extra click, and it stops a wrong back view from spreading to every shot.
+4. **L3 cost and time.** A Wan 14B character LoRA is ≈ $1–3 and ≈ 10–35 min per character design (estimate). Is that acceptable as an opt-in "high consistency" step, cached across shots, if the benchmark shows it is needed? It needs a per-task cap above the default only if it is billed with propagation. As a separate job it fits under $2 at 500 steps.
+5. **Real clips.** Can you supply A1–A4 (2D anime dialogue, 2D anime action on twos, 3D CG anime, a 2D turn), each 3–10 s?
+6. **Different character.** Is "replace with a different character" in v1 scope? It changes the preview tool (text-to-image with pose on an anime model, not an instruction edit) and identity is then "the new design", which makes L2 more important.
 
 ## 8. Suggested changes to the WP-11 brief
+
+The first-survey suggestions below still stand unless the D26 additions at the end of this list supersede them.
 
 - **Checkpoint A, item 4:** name Qwen-Image-Edit-2511 and FireRed-1.1 as the A/B. Generate on a flat key colour chosen locally. Pass the WP-09 keypoint map and the original crop as extra images. Add a local palette re-flatten step.
 - **Add a "timing" step to checkpoint B:** detect held drawings (on twos and threes) in the source, generate only unique drawings, and re-hold them. This keeps the animation's timing and roughly halves the cost. Wan models are trained at 16 fps, so frame-rate handling must be explicit.
@@ -251,6 +440,13 @@ Also give one binary "would I keep this".
 - **Per-task GPU and image:** `modal_settings.GPU` is global (L4). WP-11 needs a per-task GPU (H100) and weights in a Modal Volume. Measure cold start: 14B weights are ≈ 30–65 GB, so cold start may well exceed the 60 s assumption.
 - **Item 10, motion fidelity:** state that the joint-error metric applies only when the skeleton topology is kept (not for "robot"). Use trajectory and centroid measures otherwise. Identity embedder: DINOv2 (Apache-2.0).
 - **Item 7, matte:** prefer key colour plus sam2 over per-frame segmentation from scratch. Note the LTX Alpha-Gen IC-LoRA and Qwen-Image-2.1 RGBA as non-default options.
+- **Added for D26 (anime):**
+  - **Checkpoint A, item 4:** keep Qwen-Image-Edit-2511 as the editor, and add an optional **anime refine pass** (NoobAI-XL or Illustrious-XL, line-art ControlNet, low denoise, WD tags). Drop the "commercial-use-compatible licences" wording (superseded by D26). Still record every licence.
+  - **New item between A and B: character sheet (L2).** `thunkin regenerate sheet <project> --edit e001` makes about 10 views and expressions from the approved keyframe. The user approves it, and it is stored as `edits/<id>/sheet/*.png` with the hashes in `edit.json`.
+  - **Local tagging step:** WD tagger v3 (ONNX, CPU, Apache-2.0) on the original crop. Its tags go into `edit.json` and are templated into the caption. This is an optional dependency; the weights are downloaded on first use.
+  - **Checkpoint B, item 6:** begin with the four-arm spike (§6): SCAIL-2 pose-driven and end-to-end, Wan2.2-Animate-14B, VACE. Pick the reference per shot from the sheet by orientation (local, CCIP or DINOv2).
+  - **L3 (optional):** a separate remote job type, `train_lora`, with its own cap and a cache key equal to the sheet hash. The brief's "don't train any here" note should become: "train only if the benchmark's L2 gate fails (§6)".
+  - **Item 10:** add CCIP (anime identity) next to DINOv2, and angle-split identity.
 
 ---
 
@@ -291,6 +487,38 @@ Licences and model cards (Hugging Face API `cardData.license` read 2026-12-14, p
 - sam2 (Apache-2.0): https://github.com/facebookresearch/sam2 · BiRefNet (MIT): https://huggingface.co/ZhengPeng7/BiRefNet · DINOv2 (Apache-2.0): https://huggingface.co/facebook/dinov2-base
 - Modal prices: `thunkin/remote/modal_settings.py` (read 2026-12-14), DECISIONS D24.
 
+### Sources added on 2026-12-16 (D26 anime update)
+
+Hugging Face licence fields were read via the HF API (`cardData.license` / `license_name`) on 2026-12-16 unless noted otherwise.
+- Anima (CircleStone NC + NVIDIA Open Model Licence; ≈ 2B, Cosmos-Predict2 base, Qwen3-0.6B encoder, Qwen-Image VAE, LoRA tips): https://huggingface.co/circlestone-labs/Anima · Anima-2.9B (CircleStone NC): https://huggingface.co/Gazingstars123/Anima-2.9B · LLLite Regional ControlNet (Apache-2.0): https://huggingface.co/Sen-sou/Anima-LLLite-Regional-Controlnet · VACE-Canny ControlNet (CircleStone NC): https://huggingface.co/khanghy1000/Anima-ControlNet-VACE-Canny · secondary (release dates, licence summary): https://ai.miraheze.org/wiki/Anima · https://aiofm.info/en/compare/illustrious-vs-noobai-xl
+- NoobAI-XL 1.1 and V-pred 1.0 (FAIPL-1.0-SD): https://huggingface.co/Laxhar/noobai-XL-1.1 · https://huggingface.co/Laxhar/noobai-XL-Vpred-1.0 · FAIPL-1.0-SD text: https://freedevproject.org/faipl-1.0-sd/ · line-art ControlNet (FAIPL): https://huggingface.co/Eugeoter/noob-sdxl-controlnet-lineart_anime · inpainting ControlNet (Apache-2.0): https://huggingface.co/Wenaka/NoobAI_XL_Inpainting_ControlNet_Full · Acly inpainting (FAIPL): https://huggingface.co/Acly/NoobAI-Inpainting · Noob IP-Adapter (OpenRAIL-M): https://huggingface.co/kataragi/Noob_ipadapter · OpenPose ControlNet (no licence tag): https://huggingface.co/r3gm/controlnet-noobai-openpose-sdxl-fp16
+- Illustrious-XL v2.0 (CreativeML OpenRAIL-M) and Illustrious-Lumina v0.03 (Apache-2.0): https://huggingface.co/OnomaAIResearch/Illustrious-XL-v2.0 · https://huggingface.co/OnomaAIResearch/Illustrious-Lumina-v0.03 · Illustrious OpenPose ControlNet (no licence tag): https://huggingface.co/deepsea001/controlnet-openpose-illustrious-xl · secondary on "Illustrious Z": https://kenerateai.com/blogs/what-is-illustrious-xl
+- Animagine XL 4.0 (OpenRAIL++): https://huggingface.co/cagliostrolab/animagine-xl-4.0
+- Neta Lumina and NetaYume Lumina (Apache-2.0): https://huggingface.co/neta-art/Neta-Lumina · https://huggingface.co/duongve/NetaYume-Lumina-Image-2.0
+- Qwen-Image-Edit anime LoRAs: https://huggingface.co/prithivMLmods/Qwen-Image-Edit-2511-Anime (Apache-2.0) · https://huggingface.co/autoweeb/Qwen-Image-Edit-2509-Photo-to-Anime (MIT)
+- Multiple-Angles LoRA (Apache-2.0): https://huggingface.co/fal/Qwen-Image-Edit-2511-Multiple-Angles-LoRA · https://huggingface.co/dx8152/Qwen-Edit-2509-Multiple-angles · ComfyUI template: https://docs.comfy.org/tutorials/image/qwen/qwen-image-edit-2511 · Character Turnaround Sheet LoRA (narrow-output note): https://civitai.com/models/2149265/character-turnaround-sheet-qwen-image-edit-25112509
+- Qwen-Image-2.1 (up to 10 references, RGBA, masks; Qwen Research): https://huggingface.co/Qwen/Qwen-Image-2.1
+- FLUX.2 [dev] (32B, multi-reference; FLUX NC): https://huggingface.co/black-forest-labs/FLUX.2-dev · FLUX.1 Kontext [dev] anime LoRA (Apache-2.0): https://huggingface.co/SakikoLab/Anime-Image-Purifier-Kontext-LoRA-v2 · https://huggingface.co/svjack/Kontext_Gray_Anime_Character_Colorize_lora
+- Ideogram 4.6 dev (9.3B, 12 steps, NC with < US$1M commercial carve-out, multi-reference): https://huggingface.co/ideogram-ai/Ideogram-4.6-dev · https://ideogram.ai/models/4.6-dev/
+- MiniMax-H3-Image (33.1B, up to 16 references, 66.7 GB encoder; territory clause in LICENSE lines 10 and 42): https://huggingface.co/MiniMaxAI/MiniMax-H3-Image · https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/main/LICENSE · MiniMax-H3 (video; excludes EU/UK/KR/US; no use of outputs to improve other models): https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE
+- HY-OmniWeaving (1–4 references, text-image-video-to-video; Tencent HY Community, territory and Output clause §5(c)): https://huggingface.co/tencent/HY-OmniWeaving · https://huggingface.co/tencent/HY-OmniWeaving/blob/main/License.txt · same Output clause in HunyuanVideo-1.5: https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5/blob/main/LICENSE · HunyuanVideo-1.5 size (8.3B, secondary): https://studio.aifilms.ai/blog/tencent-hunyuanvideo-1-5-lightweight-video-generation
+- SCAIL-2 (end-to-end and pose-driven modes, replacement, zero-shot multi-reference "not optimized", prompt guidance, 512p/704p): https://huggingface.co/zai-org/SCAIL-2 (MIT) · https://github.com/zai-org/SCAIL-2 (Apache-2.0) · https://arxiv.org/abs/2606.10804 · ComfyUI: https://docs.comfy.org/tutorials/video/zai/scail2 · https://huggingface.co/Comfy-Org/SCAIL-2
+- SCAIL v1 (anime and stylised training data, thin-limb anime results, reverse driving; Appendix): https://arxiv.org/html/2512.05905v1 · https://huggingface.co/zai-org/SCAIL-Preview (MIT) · https://github.com/zai-org/SCAIL (Apache-2.0)
+- One-to-All Animation (cartoon dataset and metrics): https://arxiv.org/html/2511.22940v1 · https://github.com/ssj9596/One-to-All-Animation (Apache-2.0) · https://huggingface.co/MochunniaN1/One-to-All-14b (Apache-2.0)
+- Wan-Animate-2 (single reference; caption required; cartoon characters; 4-GPU real-time Lite): https://huggingface.co/Wan-AI/Wan2.2-Animate-2-14B · https://arxiv.org/html/2608.06009 · ComfyUI package: https://huggingface.co/Comfy-Org/Wan-Animate-2 · https://docs.comfy.org/tutorials/video/wan/wan-animate-2
+- Wan2.2-Animate fixed prompt (`animate_14B.prompt`): https://github.com/Wan-Video/Wan2.2/blob/main/wan/configs/wan_animate_14B.py · LoRA warning: https://github.com/Wan-Video/Wan2.2/blob/main/README.md · community proportion-mismatch workarounds: https://wanx-troopers.github.io/wan-animates.html
+- Wan model list (no open Wan 2.5+ weights under Wan-AI on HF as of 2026-12-16): https://huggingface.co/Wan-AI · secondary claims of an open Wan 2.7 not confirmed: https://studiolist.co/guides/wan-2-7-multi-shot-character-consistency/
+- VACE multi-reference (`--src_ref_images`): https://github.com/ali-vilab/VACE · community anime claim: https://neurocanvas-web.pages.dev/blog/consistent-character-posing-comfyui/
+- Phantom (up to 4 references, Apache-2.0): https://github.com/Phantom-video/Phantom · MV-S2V: https://github.com/Szy-Young/MV-S2V · https://huggingface.co/youngsong305/MV-S2V · Kaleido: https://arxiv.org/pdf/2510.18573
+- LTX-2.5 Ingredients IC-LoRA (one composite sheet, ≥ 121 frames, 3D/Pixar examples): https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients · Colorization IC-LoRA (greyscale to colour by text): https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Colorization
+- Index-AniSora releases (V3.2 on Wan2.2, 8 steps; AnyMask 2025-10-31; 12 GB V3.1 build): https://github.com/bilibili/Index-anisora · benchmark: https://arxiv.org/html/2412.10255v5
+- Wan flat-colour LoRA (Apache-2.0): https://huggingface.co/motimalu/wan-flat-color-v2 · anecdotal comment on line-art animation: https://redlib.ssps.io/r/StableDiffusion/comments/1jalber/anime_with_wan_i2v_comparison_of_prompt_formats
+- BasicPBC (S-Lab License 1.0; reference keyframe colouring; `trappedball`): https://github.com/ykdai/BasicPBC
+- Diffutoon-2 (no code): https://arxiv.org/abs/2611.30945 · AnimeAdapter (code "upon acceptance"): https://arxiv.org/abs/2605.20237 · CharacterGen: https://arxiv.org/abs/2402.17214 · RCM: https://arxiv.org/html/2601.05722
+- LoRA training: Wan LoRA "~1–3 min per 100 steps": https://developer.civitai.com/orchestration/recipes/training-wan · ai-toolkit Wan2.2 14B example (2000 steps, "500–4000"): https://huggingface.co/spaces/sub314xxl/ai-toolkit/blob/main/config/examples/train_lora_wan22_14b_24gb.yaml · musubi-tuner VRAM guidance and dataset size: https://huggingface.co/datasets/John6666/forum1/blob/e2772d17729a88bbc2d7379c6220c46b85ef5a31/wan22_lora_training.md · fal Qwen-Image trainer ($0.002 per step): https://fal.ai/models/fal-ai/qwen-image-trainer/llms.txt
+- Taggers: WD EVA02-Large v3 (Apache-2.0, 315M): https://huggingface.co/SmilingWolf/wd-eva02-large-tagger-v3 · WD SwinV2 v3 (Apache-2.0): https://huggingface.co/SmilingWolf/wd-swinv2-tagger-v3 · WD ViT v3 (Apache-2.0): https://huggingface.co/SmilingWolf/wd-vit-tagger-v3 · PixAI tagger v0.9 (Apache-2.0): https://huggingface.co/pixai-labs/pixai-tagger-v0.9 · Camie tagger v2 (GPL-3.0): https://huggingface.co/Camais03/camie-tagger-v2 · Qwen3-VL-2B/4B Instruct (Apache-2.0): https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct · https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct
+- CCIP anime character similarity (weights OpenRAIL; `imgutils` MIT): https://huggingface.co/deepghs/ccip · https://github.com/deepghs/imgutils
+
 ### Cost arithmetic (estimates, not measurements)
 
 The rate per container is (GPU + 8 cores × $0.0000131 + 64 GiB × $0.00000222) × 1.15. For the preview container, 4 cores and 32 GiB:
@@ -314,3 +542,15 @@ The rate per container is (GPU + 8 cores × $0.0000131 + 64 GiB × $0.00000222) 
 - 40 steps with CFG: ≈ 4 × 50 s + 150 s ≈ 350 s ≈ $0.53.
 - With the Lightning LoRA: ≈ 175 s ≈ $0.26.
 - Cold start dominates; keeping a container warm between preview iterations (U8) changes this. The minimum `scaledown_window` is unverified (WP-10).
+
+**Added 2026-12-16 (D26), same rates:**
+- **SCAIL-2, 5 s shot, H100.** No published timing. Assume Wan2.1-14B cost per DiT pass ≈ the A14B figure (≈ 4 s at 480p, 81 frames).
+  - 20 steps × 2 (CFG) = 40 passes ≈ 160 s per segment; 2 segments plus ≈ 40 s encode/decode plus 150 s cold start and idle ≈ 510 s ≈ **$0.84**.
+  - At 40 steps: ≈ 830 s ≈ $1.37.
+  - On twos (1 segment, 20 steps): ≈ 350 s ≈ $0.58.
+  - With a distillation LoRA (4–8 steps, no CFG; compatibility **unverified**): ≈ $0.35.
+  - All **unverified**; 704p, which the README says is better for pose-driven mode, costs ≈ 2× more.
+- **Character sheet (L2), 10 images, Qwen-Edit-2511 + Lightning + NoobAI refine, preview container ($5.45/h = $0.001514/s):** 10 × ≈ 6 s + 10 × ≈ 3 s + ≈ 180 s cold start (two models) ≈ 270 s ≈ **$0.41**. Without Lightning (≈ 50 s per image): ≈ 690 s ≈ $1.04.
+- **L3 Wan2.1-14B LoRA, 500 steps at 512 px, H100 ($5.96/h):** 5–15 min of training (Civitai's 1–3 min per 100 steps), plus 3–5 min load and caching ≈ 8–20 min ≈ **$0.80–2.00**. At 1000 steps: ≈ $1.50–3.50.
+- **L3 SDXL (NoobAI) LoRA, ≈ 1000 steps:** ≈ 6–15 min ≈ $0.60–1.50 (**unverified** estimate).
+- **Per edit, first shot:** preview $0.26–0.53, plus sheet $0.41–1.04 (L2), plus propagation $0.58–0.84 ≈ **$1.25–2.41**; with L1 only ≈ $0.84–1.37. Each further shot ≈ $0.58–0.84.
