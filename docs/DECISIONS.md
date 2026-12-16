@@ -83,10 +83,12 @@ Lead's choice, 2026-12-14: Modal (serverless, our own container and open-licence
 
 ### D26. WP-11 scope answers from the lead (2026-12-16)
 - **Style target is anime** (2D anime, at most 3D CG anime-style); not realism, not Western flat cartoon in particular. Model choice and benchmarks are judged on anime footage.
-- **Licences:** the project will not be monetised. Revenue-capped licences (e.g. LTX-2.x, FLUX Kommunity) are acceptable. Whether strictly non-commercial weights are acceptable is pending the lead's confirmation (it would widen the anime image-model options).
-- **Territory-restricted licences** that exclude the EU/UK (Tencent Hunyuan, MiniMax) stay excluded: compute runs in the EU (D24).
+- **Licences:** the project will not be monetised. Revenue-capped and non-commercial licences are both acceptable (confirmed 2026-12-16). Record each model's licence anyway, so a later change of plans can be checked. This supersedes the "evaluated, not shippable" rule of O6/D14 for this project.
+- **Territory-restricted licences** that exclude the EU/UK (Tencent Hunyuan, MiniMax): not the default, because compute runs in the EU (D24), but keep them in consideration. If one is clearly better, the lead is open to hosting that step outside the EU; report the trade-off instead of discarding it.
 - **GPU tier:** H100 in Modal's `eu` region where available; per-task GPU setting needed (WP-10's is global). Default per-job cap stays $2 until real costs are measured.
 - **Occluders after a shape change:** v1 re-layers with the original occluder masks.
+- **Local hardware:** the lead's machine (Ryzen 7 7700X, Radeon RX 6750 XT 12 GB) runs the CPU stages and small helpers only (e.g. a tagger on CPU). Intensive GPU work goes to the cloud. No local-GPU provider is planned.
+- **Identity comes from images, not text.** The new design is fixed in images first: the preview edits the original character's own frame, and every generated frame is conditioned on the approved image(s). Text descriptions are supplementary. Planned levels: (1) the single approved keyframe as reference; (2) a generated character sheet of the new design (several angles and expressions, made from the approved keyframe) as multi-image reference; (3) optionally, a small character LoRA trained on that sheet for the strongest consistency. WP-11's benchmark decides how far up these levels v1 must go.
 
 ### O1. Web UI framework (WP-13)
 Candidates: a small FastAPI + vanilla JS app, or Gradio for speed. Decide at WP-13 start; default to whichever makes click-and-drag mask correction easiest.
